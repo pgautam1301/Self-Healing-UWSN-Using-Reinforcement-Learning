@@ -36,3 +36,8 @@ dashboard/__pycache__/
 
 # Original NS-3 installation (use curated simulation folder)
 ns-allinone-3.41/
+aquanet_v2/run_history/
+aquanet_v2/trained_agent/
+aquanet_v2/training_runs/
+aquanet_v2/last_network.json
+aquanet_v2/saved_simulations/

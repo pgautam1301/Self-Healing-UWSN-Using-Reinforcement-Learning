@@ -31,11 +31,83 @@
 #include "ns3/event-id.h"
 #include "ns3/nstime.h"
 
+#include <deque>
 #include <map>
+#include <set>
+#include <vector>
 
 namespace ns3 {
 
 class VBHeader;
+
+/**
+ * \brief Packet tag carrying designated next-hop relay, visited forwarding
+ * history, and live sender metrics across arbitrary node IDs without altering
+ * legacy VBHeader serialization when SelfHealing is disabled.
+ */
+class VbfRouteTag : public Tag
+{
+public:
+  static const uint8_t MAX_VISITED = 24;
+  static const uint16_t UNSET_ADDR = 0xFFFF;
+
+  VbfRouteTag();
+
+  static TypeId GetTypeId(void);
+  virtual TypeId GetInstanceTypeId(void) const;
+  virtual uint32_t GetSerializedSize(void) const;
+  virtual void Serialize(TagBuffer i) const;
+  virtual void Deserialize(TagBuffer i);
+  virtual void Print(std::ostream &os) const;
+
+  void SetDesignatedNextHop(uint16_t addr) { m_designatedNextHop = addr; }
+  uint16_t GetDesignatedNextHop() const { return m_designatedNextHop; }
+
+  void SetAvoidedNeighbor(uint16_t addr) { m_avoidedNeighbor = addr; }
+  uint16_t GetAvoidedNeighbor() const { return m_avoidedNeighbor; }
+
+  void SetRecoveryFlag(uint8_t flag) { m_recoveryFlag = flag; }
+  uint8_t GetRecoveryFlag() const { return m_recoveryFlag; }
+
+  void SetBeaconFlag(uint8_t flag) { m_beaconFlag = flag; }
+  uint8_t IsBeacon() const { return m_beaconFlag; }
+
+  void SetSenderPos(Vector pos) { m_senderPos = pos; }
+  Vector GetSenderPos() const { return m_senderPos; }
+
+  void SetSenderEnergy(double e) { m_senderEnergy = e; }
+  double GetSenderEnergy() const { return m_senderEnergy; }
+
+  void SetSenderInitEnergy(double e) { m_senderInitEnergy = e; }
+  double GetSenderInitEnergy() const { return m_senderInitEnergy; }
+
+  void SetSenderTxRange(double r) { m_senderTxRange = r; }
+  double GetSenderTxRange() const { return m_senderTxRange; }
+
+  // Best learned Q-value of the sender towards its own next hops
+  // ("how good is my onward route"). The receiver uses it as the
+  // discounted future term when it updates Q(receiver -> sender).
+  void SetSenderBestQ(double q) { m_senderBestQ = q; }
+  double GetSenderBestQ() const { return m_senderBestQ; }
+
+  void AddVisited(uint16_t addr);
+  bool HasVisited(uint16_t addr) const;
+  uint8_t GetVisitedCount() const { return m_visitedCount; }
+  uint16_t GetVisitedAt(uint8_t idx) const { return (idx < m_visitedCount) ? m_visited[idx] : UNSET_ADDR; }
+
+private:
+  uint16_t m_designatedNextHop;
+  uint16_t m_avoidedNeighbor;
+  uint8_t m_recoveryFlag;
+  uint8_t m_beaconFlag;
+  Vector m_senderPos;
+  double m_senderEnergy;
+  double m_senderInitEnergy;
+  double m_senderTxRange;
+  double m_senderBestQ;
+  uint8_t m_visitedCount;
+  uint16_t m_visited[MAX_VISITED];
+};
 
 struct vbf_neighborhood{
   int number;
@@ -93,8 +165,24 @@ public:
   int64_t AssignStreams (int64_t stream);
 
   virtual bool Recv(Ptr<Packet> packet, const Address &dest, uint16_t protocolNumber);
+  virtual void SetNetDevice(Ptr<AquaSimNetDevice> device);
 
   void SetTargetPos(Vector pos);
+  void SaveQTable(const std::string &path);
+  void LoadQTable(const std::string &path);
+  // Per-node Q-table persistence: every node writes its own "NODE <addr>" section
+  void WriteNodeQTable(std::ostream &out);
+  double GetBestNeighborQ() const;
+  uint32_t GetQUpdatesCount() const { return m_qUpdatesCount; }
+  void SetRLWeight(double weight) { m_rlWeight = weight; }
+  double GetRLWeight() const { return m_rlWeight; }
+  void SetUse16StateModel(bool use16) { m_use16States = use16; }
+  bool GetUse16StateModel() const { return m_use16States; }
+  uint32_t GetStateVisits(int state) const {
+    auto it = m_stateVisits.find(state);
+    return it != m_stateVisits.end() ? it->second : 0;
+  }
+  void PrintRLStats();
   // AquaSimVBF_Entry routing_table[MAX_DATA_TYPE];
 
 protected:
@@ -122,6 +210,62 @@ struct RLExperience {
     int action;
     double progress;
     double energy;
+    AquaSimAddress intendedNextHop;
+    int candState;
+    Ptr<Packet> savedPkt;
+    uint8_t retryCount;
+    double sentTime;
+};
+
+enum NeighborHealthState {
+    NEIGHBOR_HEALTHY = 0,
+    NEIGHBOR_SUSPECT = 1,
+    NEIGHBOR_FAILED = 2,
+    NEIGHBOR_RECOVERING = 3
+};
+
+enum NeighborObsType {
+    OBS_BEACON = 0,
+    OBS_DATA_FWD = 1,
+    OBS_ACK = 2
+};
+
+// Dynamic 1-hop neighbor tracking entry for arbitrary node IDs and layouts
+struct NeighborEntry {
+    AquaSimAddress addr;
+    Vector position;
+    double residualEnergy;
+    double initialEnergy;
+    double txRange;
+    double lastHeardTime;
+    double lastDataOrAckTime;
+    double linkQualityEWMA;
+    uint32_t ackSuccessCount;
+    uint32_t ackTimeoutCount;
+    uint32_t consecutiveTimeouts;
+    bool isFailed;
+    double blacklistedUntil;
+    NeighborHealthState healthState;
+    uint32_t recoveryBeaconCount;
+    uint32_t recoveryCommCount;
+    double lastBeaconCountedTime;
+};
+
+// Multi-criteria evaluation record for every eligible forwarding candidate
+struct CandidateEval {
+    AquaSimAddress addr;
+    double distToNode;
+    double distToSink;
+    double progress;
+    double progressScore;
+    double energyScore;
+    double linkScore;
+    double rangeScore;
+    double eligScore;
+    double compositeScore;
+    int candState;
+    double qValue;
+    double rlTotalScore;
 };
 
   // Reinforcement Learning actions
@@ -137,9 +281,22 @@ std::map<std::pair<int, unsigned int>, RLExperience> m_rlExperiences;
   double m_learningRate;
   double m_discountFactor;
   double m_epsilon;
+  bool m_enableContinuousLearning;
+  uint32_t m_qUpdatesCount;
+  double m_cumulativeReward;
+  uint32_t m_rewardEventsCount;
+  uint32_t m_fwdActionCount;
+  uint32_t m_defActionCount;
+  uint32_t m_avdActionCount;
+
+  std::string m_loadQTablePath;
+  std::string m_saveQTablePath;
+
 // Q-learning functions
+  void InitializeQTable();
   int GetRLState(double energy, double progress);
   int SelectRLAction(int state);
+  void RecordEnvironmentalReward(int state, int action, double reward, int nextState);
   void UpdateQTable(int state, int action, double reward, int nextState);
 
 // RL feedback functions
@@ -149,7 +306,6 @@ void SendRLFeedback(AquaSimAddress forwarder,
 
 void ProcessRLFeedback(Ptr<Packet> packet);
 void AckTimeout(int nodeId, uint32_t packetId);
-void PrintRLStats();
 
   // ACK timeout duration in seconds
   double m_ackTimeout;
@@ -168,12 +324,80 @@ void PrintRLStats();
   uint32_t m_qUpdatesDeferCount;
   uint32_t m_qUpdatesAvoidCount;
   uint32_t m_recreatedExperiencesBlocked;
+  std::map<int, uint32_t> m_stateVisits;
 
   // History tracking to prevent re-creation of completed experiences
   std::map<std::pair<int, uint32_t>, Time> m_completedExperiences;
 
   // Safe tracking of scheduled ACK timeout events for cancellation and disposal
   std::map<std::pair<int, uint32_t>, EventId> m_ackTimeoutEvents;
+
+  // Multi-candidate self-healing configuration and state
+  bool m_selfHealing;
+  bool m_enableRlSelection;
+  bool m_use16States;
+  double m_rlWeight;
+  double m_beaconInterval;
+  double m_neighborExpiry;
+  uint32_t m_faultThreshold;
+  double m_blacklistDuration;
+  double m_minResidualEnergy;
+  double m_startupGraceTime;
+  uint32_t m_recoveryBeaconThreshold;
+  uint32_t m_recoveryCommThreshold;
+  double m_dupCacheTtl;
+  uint32_t m_dupCacheMaxEntries;
+  double m_lastControlOrDataTxTime;
+
+  std::map<uint16_t, NeighborEntry> m_neighborTable;
+  std::map<uint16_t, double> m_neighborQ;
+  double m_lastFeedbackBestQ;   // onward best-Q reported by the neighbour that just ACKed
+  std::map<int, double> m_candStateQ;
+  std::map<hash_entry, double> m_seenDataPkts;
+  std::deque<std::pair<double, hash_entry>> m_seenDataOrder;
+  EventId m_beaconEvent;
+  uint32_t m_recoverySuccessCount;
+  uint32_t m_recoveryFailuresCount;
+  uint32_t m_candidatesEvaluatedTotal;
+  uint32_t m_dupSuppressedCount;
+  uint32_t m_beaconsSentCount;
+  uint32_t m_beaconsDeferredCount;
+  uint32_t m_neighborRecoveryCount;
+
+  void ScheduleInitialBeacon();
+  void SendNeighborBeacon();
+  void ProcessNeighborBeacon(Ptr<Packet> packet, const VbfRouteTag &rtag);
+  bool CheckAndRecordSeenData(AquaSimAddress senderAddr, uint32_t pkNum);
+  void UpdateNeighborObservation(
+      AquaSimAddress addr,
+      Vector pos,
+      double resEnergy,
+      double initEnergy,
+      double txRange,
+      NeighborObsType obsType = OBS_BEACON);
+  void ApplyAckFeedback(int currentNodeId, uint32_t packetId, AquaSimAddress responder, uint8_t status);
+  double PointToSegmentDistance(Vector p, Vector a, Vector b) const;
+  int ComputeCandidateState(const CandidateEval &cand) const;
+  std::vector<CandidateEval> DiscoverAndEvaluateCandidates(
+      AquaSimAddress ownAddr,
+      Vector myPos,
+      double myTxRange,
+      VBHeader &vbh,
+      const VbfRouteTag &rtag,
+      AquaSimAddress avoidedAddr,
+      bool isRecovery);
+  CandidateEval SelectCandidateRL(
+      const std::vector<CandidateEval> &candidates,
+      int ownId,
+      uint32_t pkNum,
+      bool isRecovery);
+  void HandleSelfHealingData(Ptr<Packet> pkt);
+  void AttemptLocalRecovery(
+      Ptr<Packet> savedPkt,
+      int nodeId,
+      uint32_t packetId,
+      AquaSimAddress failedNeighbor,
+      uint8_t nextRetryCount);
 
   void CleanupCompletedExperiences();
 
@@ -202,6 +426,7 @@ void PrintRLStats();
   void MACprepare(Ptr<Packet> pkt);
   void MACsend(Ptr<Packet> pkt, double delay=0);
 
+  virtual void DoInitialize();
   virtual void DoDispose();
 };  // class AquaSimVBF
 
