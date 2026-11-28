@@ -25,6 +25,14 @@ void SourceTx(Ptr<const Packet> packet)
               << " Time=" << Simulator::Now().GetSeconds() << " s\n";
 }
 
+void SinkRoutingRxTrace(Ptr<const Packet> packet)
+{
+    std::cout << "[SINK-RX] PacketUID=" << packet->GetUid()
+              << " Bytes=" << packet->GetSize()
+              << " Time=" << Simulator::Now().GetSeconds() << "s"
+              << std::endl;
+}
+
 void SinkRx(Ptr<Socket> socket)
 {
     Ptr<Packet> packet;
@@ -51,13 +59,18 @@ int main(int argc, char *argv[])
     uint32_t packetSize = 40;
     uint32_t runNumber = 1;
     std::string routing = "VBF";
+    bool continuousLearning = true;
 
     CommandLine cmd;
     cmd.AddValue("nodes", "Number of sensor nodes", nodes);
     cmd.AddValue("simStop", "Simulation duration", simStop);
     cmd.AddValue("runNumber", "Random run number", runNumber);
     cmd.AddValue("routing", "Routing protocol (VBF, DBR, or EEDBR)", routing);
+    cmd.AddValue("continuousLearning", "Enable continuous Q-learning updates (default true)", continuousLearning);
     cmd.Parse(argc, argv);
+
+    Config::SetDefault("ns3::AquaSimVBF::EnableContinuousLearning", BooleanValue(continuousLearning));
+    std::cout << "[SIM-MODE] ContinuousLearning=" << (continuousLearning ? "TRUE" : "FALSE") << " Run=" << runNumber << std::endl;
 
     RngSeedManager::SetSeed(1);
     RngSeedManager::SetRun(runNumber);
@@ -233,6 +246,13 @@ int main(int argc, char *argv[])
 
     sinkSocket->Bind(socket);
     sinkSocket->SetRecvCallback(MakeCallback(&SinkRx));
+
+    Ptr<AquaSimNetDevice> sinkAquaDev = DynamicCast<AquaSimNetDevice>(devices.Get(nodes));
+    if (sinkAquaDev && sinkAquaDev->GetRouting())
+    {
+        sinkAquaDev->GetRouting()->TraceConnectWithoutContext(
+            "PacketReceived", MakeCallback(&SinkRoutingRxTrace));
+    }
 
     std::cout << "Sensor nodes created: " << nodes << "\n";
     std::cout << "Sink nodes created: " << sinks << "\n";

@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 from typing import List, Dict, Any, Tuple, Optional
 from network_models import NetworkTopology, Node, get_default_project_topology
+from ns3_topology_export import export_topology_for_ns3
 
 
 def get_configs_dir() -> str:
@@ -174,4 +175,7 @@ class ConfigManager:
 
     def list_saved_configs(self) -> List[Dict[str, Any]]:
         return list_saved_configurations()
+
+    def export_topology_for_ns3(self, topology: NetworkTopology, filepath: str) -> Tuple[bool, str, Optional[str]]:
+        return export_topology_for_ns3(topology, filepath)
 

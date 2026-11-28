@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+    * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-user-select: none;
+        margin: 0;
+        padding: 0;
+    }
+    input, textarea, select {
+        user-select: text !important;
+        -webkit-user-select: text !important;
+    }
+    body {
+        background-color: #172923;
+        color: #F1F0E8;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        overflow: hidden;
+        width: 100%;
+        height: 580px;
+    }
+    #container {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border: 1px solid #3B5A4B;
+        border-radius: 12px;
+        background: linear-gradient(180deg, #1C332B 0%, #172923 60%, #11201B 100%);
+        overflow: hidden;
+        box-shadow: 0 4px 20px rgba(10, 20, 16, 0.5);
+        outline: none;
+    }
+    #container:focus-visible {
+        outline: 2px solid #C5D86D;
+        outline-offset: -2px;
+    }
+    #container.connect-mode #svgCanvas {
+        cursor: crosshair;
+    }
+    #container.connect-mode .node-group {
+        cursor: pointer;
+    }
+    /* Toolbar */
+    #toolbar {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        z-index: 20;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        background: rgba(40, 68, 56, 0.9);
+        backdrop-filter: blur(8px);
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid #3B5A4B;
+    }
+    .tool-btn {
+        background: #1E352C;
+        color: #F1F0E8;
+        border: 1px solid #3B5A4B;
+        padding: 6px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        outline: none;
+    }
+    .tool-btn:hover {
+        background: #345244;
+        border-color: #C5D86D;
+        color: #C5D86D;
+    }
+    .tool-btn:focus-visible {
+        outline: 2px solid #C5D86D;
+        outline-offset: 2px;
+        background: #345244;
+        color: #C5D86D;
+    }
+    .tool-btn.active {
+        background: #C5D86D;
+        color: #172923;
+        border-color: #C5D86D;
+    }
+    .tool-btn.danger:hover {
+        background: #D96C63;
+        color: #F1F0E8;
+        border-color: #D96C63;
+    }
+    .depth-line {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 1px;
+        border-top: 1px dashed rgba(113, 139, 104, 0.2);
+        pointer-events: none;
+    }
+    /* SVG Canvas */
+    #svgCanvas {
+        width: 100%;
+        height: 100%;
+        cursor: default;
+    }
+    /* Node & Link Styles */
+    .link-line {
+        stroke: #56826D;
+        stroke-width: 2.5;
+        cursor: pointer;
+        transition: stroke 0.2s ease, stroke-width 0.2s ease;
+    }
+    .link-line:hover {
+        stroke: #C5D86D;
+        stroke-width: 3.5;
+    }
+    .link-line.active-route {
+        stroke: #C5D86D;
+        stroke-width: 3.5;
+        stroke-dasharray: 6 3;
+        animation: dash 1s linear infinite;
+    }
+    .link-line.recovery-route {
+        stroke: #E5A875;
+        stroke-width: 3.8;
+        stroke-dasharray: 6 3;
+        animation: dash 1s linear infinite;
+    }
+    .link-line.failed-link {
+        stroke: #D96C63;
+        stroke-width: 2.5;
+        stroke-dasharray: 4 4;
+    }
+    .connect-preview-line {
+        stroke: #E5A875;
+        stroke-width: 2.5;
+        stroke-dasharray: 6 4;
+        pointer-events: none;
+    }
+    @keyframes dash {
+        to { stroke-dashoffset: -18; }
+    }
+    .link-dist-label {
+        fill: #AAB9AA;
+        font-size: 10px;
+        font-weight: 600;
+        text-anchor: middle;
+        pointer-events: none;
+    }
+    .node-group {
+        cursor: grab;
+        transition: transform 0.05s ease;
+    }
+    .node-group:active {
+        cursor: grabbing;
+    }
+    .node-circle {
+        stroke-width: 2.5;
+        transition: all 0.2s ease;
+    }
+    .node-circle.sensor {
+        fill: #1E352C;
+        stroke: #718B68;
+    }
+    .node-circle.source {
+        fill: #223B2F;
+        stroke: #C5D86D;
+        stroke-width: 3.5;
+    }
+    .node-circle.sink {
+        fill: #34281E;
+        stroke: #E5A875;
+        stroke-width: 3.5;
+    }
+    .node-circle.failed {
+        fill: #3A1E1C;
+        stroke: #D96C63;
+        stroke-width: 3.5;
+    }
+    .node-circle.selected {
+        stroke: #C5D86D !important;
+        filter: drop-shadow(0 0 8px #C5D86D);
+    }
+    .node-circle.connect-source {
+        stroke: #E5A875 !important;
+        stroke-width: 4 !important;
+        stroke-dasharray: 4 2;
+        filter: drop-shadow(0 0 10px #E5A875);
+    }
+    .node-label {
+        fill: #F1F0E8;
+        font-size: 11px;
+        font-weight: 700;
+        text-anchor: middle;
+        dominant-baseline: central;
+        pointer-events: none;
+    }
+    .node-sublabel {
+        fill: #AAB9AA;
+        font-size: 9px;
+        font-weight: 600;
+        text-anchor: middle;
+        pointer-events: none;
+    }
+    .empty-hint {
+        fill: #8FA89B;
+        font-size: 13px;
+        font-weight: 600;
+        text-anchor: middle;
+        pointer-events: none;
+    }
+    .range-circle {
+        fill: rgba(197, 216, 109, 0.04);
+        stroke: rgba(197, 216, 109, 0.2);
+        stroke-dasharray: 4 4;
+        pointer-events: none;
+    }
+    /* Surface and Seafloor Glyphs */
+    .surface-marker {
+        position: absolute;
+        top: 6px;
+        right: 14px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #E5A875;
+        letter-spacing: 0.05em;
+        pointer-events: none;
+    }
+    .seafloor-marker {
+        position: absolute;
+        bottom: 6px;
+        right: 14px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #718B68;
+        letter-spacing: 0.05em;
+        pointer-events: none;
+    }
+    /* Info Toast */
+    #toast {
+        position: absolute;
+        bottom: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(40, 68, 56, 0.95);
+        border: 1px solid #3B5A4B;
+        border-radius: 6px;
+        padding: 6px 14px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #F1F0E8;
+        z-index: 30;
+        pointer-events: none;
+        transition: opacity 0.3s ease;
+        white-space: nowrap;
+    }
+    /* JSON Sync Drawer */
+    #syncBox {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 20;
+        display: flex;
+        gap: 6px;
+    }
+</style>
+</head>
+<body>
+<div id="container" tabindex="0" role="region" aria-label="Acoustic Network Canvas">
+    <!-- Toolbar -->
+    <div id="toolbar">
+        <button class="tool-btn" id="btnAddSensor" title="Add Intermediate Acoustic Sensor Node">+ Sensor</button>
+        <button class="tool-btn" id="btnAddSource" title="Add Seafloor Application Source">+ Source</button>
+        <button class="tool-btn" id="btnAddSink" title="Add Surface Gateway Sink Buoy">+ Sink</button>
+        <button class="tool-btn" id="btnConnect" title="Connect mode: Click node A then node B">Connect</button>
+        <button class="tool-btn" id="btnRange" title="Toggle 250m Acoustic Reachability Circles">Range</button>
+        <button class="tool-btn danger" id="btnDelete" title="Delete Selected Node or Link">Delete</button>
+        <button class="tool-btn" id="btnReset" title="Reset to template">Reset</button>
+    </div>
+
+    <!-- Sync Button -->
+    <div id="syncBox">
+        <button class="tool-btn" id="btnCopyJson" title="Copy topology JSON to clipboard">Copy JSON</button>
+    </div>
+
+    <div class="surface-marker">SEA SURFACE (Z = 0m)</div>
+    <div class="seafloor-marker">SEAFLOOR (Z = 100m)</div>
+
+    <!-- Horizontal depth lines -->
+    <div class="depth-line" style="top: 25%;"></div>
+    <div class="depth-line" style="top: 50%;"></div>
+    <div class="depth-line" style="top: 75%;"></div>
+
+    <!-- SVG Workspace -->
+    <svg id="svgCanvas">
+        <defs>
+            <filter id="glow-lime" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+            <filter id="glow-red" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="4" result="blur" />
+                <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+        </defs>
+        <g id="linksLayer"></g>
+        <g id="previewLayer"></g>
+        <g id="rangesLayer"></g>
+        <g id="nodesLayer"></g>
+    </svg>
+
+    <div id="toast">Ready - Click node to select, drag to position, or click Connect to link nodes.</div>
+</div>
+
+<script>
+// Mode & Initial Topology Data (replaced cleanly in standalone HTML mode)
+let canvasMode = "__CANVAS_MODE__";
+let graph = /*__INITIAL_GRAPH_JSON__*/ { name: "Empty Canvas", nodes: [], links: [], failure_config: {} };
+let initialTemplateGraph = JSON.parse(JSON.stringify(graph));
+let selectedNodeId = /*__SELECTED_NODE_ID__*/ null;
+let canvasHeight = /*__CANVAS_HEIGHT__*/ 580;
+
+let selectedLinkId = null;
+let connectSourceId = null;
+let isConnectMode = false;
+let showRanges = false;
+let mouseDownOnBackground = false;
+let cursorPos = null;
+let syncCounter = 0;
+let lastRenderedGraphKey = "";
+let lastArgSelectedId = undefined;
+
+document.body.style.height = canvasHeight + "px";
+
+const containerEl = document.getElementById("container");
+const svg = document.getElementById("svgCanvas");
+const linksLayer = document.getElementById("linksLayer");
+const previewLayer = document.getElementById("previewLayer");
+const rangesLayer = document.getElementById("rangesLayer");
+const nodesLayer = document.getElementById("nodesLayer");
+const toast = document.getElementById("toast");
+const btnConnect = document.getElementById("btnConnect");
+const btnRange = document.getElementById("btnRange");
+
+function setToast(msg) {
+    toast.textContent = msg;
+}
+
+function sendToStreamlit(type, data) {
+    if (canvasMode === "standalone") return;
+    window.parent.postMessage(Object.assign({
+        isStreamlitMessage: true,
+        type: type
+    }, data || {}), "*");
+}
+
+function emitGraphSync(action, payload) {
+    if (canvasMode === "standalone") return;
+    syncCounter += 1;
+    const eventId = `${Date.now()}_${syncCounter}`;
+    sendToStreamlit("streamlit:setComponentValue", {
+        value: {
+            event_id: eventId,
+            action: action,
+            payload: payload || {},
+            graph: graph,
+            selected_node_id: selectedNodeId,
+            selected_link_id: selectedLinkId
+        }
+    });
+}
+
+function getNextId() {
+    let maxId = 0;
+    (graph.nodes || []).forEach(n => {
+        if (typeof n.id === "number" && n.id > maxId) maxId = n.id;
+    });
+    let nextId = maxId + 1;
+    if (nextId === 199) nextId = 200;
+    return nextId;
+}
+
+function getStaggeredCoords(role) {
+    const nodes = graph.nodes || [];
+    const idx = nodes.length;
+    if (role === "source") {
+        const offset = (nodes.filter(n => n.role === "source").length) * 65;
+        return { x: 95 + offset, y: 420, depth: 85 };
+    }
+    if (role === "sink") {
+        const offset = (nodes.filter(n => n.role === "sink").length) * 65;
+        return { x: Math.max(120, 740 - offset), y: 75, depth: 5 };
+    }
+    const col = idx % 4;
+    const row = Math.floor(idx / 4) % 3;
+    const nx = 170 + col * 170;
+    const ny = 175 + row * 120;
+    const height = svg.clientHeight || 560;
+    const depth = Math.max(0, Math.min(100, Math.round(((ny - 30) / (height - 60)) * 100)));
+    return { x: nx, y: ny, depth: depth };
+}
+
+function calculateDistance(n1, n2) {
+    let dx = (n1.x || 0) - (n2.x || 0);
+    let dy = (n1.y || 0) - (n2.y || 0);
+    let dz = (n1.depth || 0) - (n2.depth || 0);
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function updatePreviewLine() {
+    previewLayer.innerHTML = "";
+    if (!isConnectMode || connectSourceId === null || connectSourceId === undefined || !cursorPos) {
+        return;
+    }
+    const srcNode = (graph.nodes || []).find(n => n.id === connectSourceId);
+    if (!srcNode) return;
+    const guide = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    guide.setAttribute("x1", srcNode.x);
+    guide.setAttribute("y1", srcNode.y);
+    guide.setAttribute("x2", cursorPos.x);
+    guide.setAttribute("y2", cursorPos.y);
+    guide.setAttribute("id", "connectPreviewLine");
+    guide.setAttribute("class", "connect-preview-line");
+    previewLayer.appendChild(guide);
+}
+
+function render() {
+    linksLayer.innerHTML = "";
+    previewLayer.innerHTML = "";
+    rangesLayer.innerHTML = "";
+    nodesLayer.innerHTML = "";
+
+    const nodes = graph.nodes || [];
+    const links = graph.links || [];
+    const width = svg.clientWidth || 900;
+    const height = svg.clientHeight || 560;
+
+    containerEl.classList.toggle("connect-mode", isConnectMode);
+
+    if (nodes.length === 0) {
+        const hint = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        hint.setAttribute("x", width / 2);
+        hint.setAttribute("y", height / 2);
+        hint.setAttribute("class", "empty-hint");
+        hint.textContent = "Empty Canvas — Click '+ Sensor' to place nodes, then click 'Connect' and select two nodes.";
+        nodesLayer.appendChild(hint);
+    }
+
+    // Render Links
+    links.forEach(link => {
+        const n1 = nodes.find(n => n.id === link.source_id);
+        const n2 = nodes.find(n => n.id === link.target_id);
+        if (!n1 || !n2) return;
+
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", n1.x);
+        line.setAttribute("y1", n1.y);
+        line.setAttribute("x2", n2.x);
+        line.setAttribute("y2", n2.y);
+        line.setAttribute("class", "link-line" +
+            (link.status === "Disabled" ? " failed-link" : "") +
+            (selectedLinkId === link.id ? " active-route" : ""));
+        line.setAttribute("data-id", link.id);
+
+        line.addEventListener("mousedown", (e) => {
+            e.stopPropagation();
+        });
+        line.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (isConnectMode) return;
+            selectedLinkId = link.id;
+            setToast(`Selected Link: Node ${link.source_id} ↔ Node ${link.target_id} (${Math.round(link.distance || calculateDistance(n1, n2))}m, Quality: ${Math.round((link.quality || 0.95) * 100)}%)`);
+            render();
+        });
+        linksLayer.appendChild(line);
+
+        // Distance label
+        const midX = (n1.x + n2.x) / 2;
+        const midY = (n1.y + n2.y) / 2 - 4;
+        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        text.setAttribute("x", midX);
+        text.setAttribute("y", midY);
+        text.setAttribute("class", "link-dist-label");
+        text.textContent = Math.round(link.distance || calculateDistance(n1, n2)) + "m";
+        linksLayer.appendChild(text);
+    });
+
+    updatePreviewLine();
+
+    // Render Nodes
+    nodes.forEach(node => {
+        if (showRanges) {
+            const rangeCircle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            rangeCircle.setAttribute("cx", node.x);
+            rangeCircle.setAttribute("cy", node.y);
+            // 1 canvas unit = 1 metre, so the circle radius is the node's real acoustic range
+            rangeCircle.setAttribute("r", node.tx_range || 250);
+            rangeCircle.setAttribute("class", "range-circle");
+            rangesLayer.appendChild(rangeCircle);
+        }
+
+        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.setAttribute("class", "node-group");
+        g.setAttribute("data-id", node.id);
+
+        const isSel = (node.id === selectedNodeId);
+        const isConnSource = (node.id === connectSourceId);
+
+        const radius = (node.role === "source" || node.role === "sink") ? 22 : 18;
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", node.x);
+        circle.setAttribute("cy", node.y);
+        circle.setAttribute("r", radius);
+
+        let roleClass = node.role || "sensor";
+        if (node.status === "Failed") roleClass = "failed";
+        let stateClasses = [];
+        if (isConnSource) {
+            stateClasses.push("connect-source");
+        } else if (isSel) {
+            stateClasses.push("selected");
+        }
+        circle.setAttribute("class", `node-circle ${roleClass} ${stateClasses.join(" ")}`);
+        g.appendChild(circle);
+
+        // Node ID
+        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        label.setAttribute("x", node.x);
+        label.setAttribute("y", node.y);
+        label.setAttribute("class", "node-label");
+        label.textContent = node.id;
+        g.appendChild(label);
+
+        // Role Sublabel below
+        const sub = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        sub.setAttribute("x", node.x);
+        sub.setAttribute("y", node.y + radius + 11);
+        sub.setAttribute("class", "node-sublabel");
+        sub.textContent = node.name || ((node.role || "SENSOR").toUpperCase() + " " + node.id);
+        g.appendChild(sub);
+
+        let isDragging = false;
+        let hasMoved = false;
+        let startX, startY;
+
+        g.addEventListener("mousedown", (e) => {
+            e.stopPropagation();
+            mouseDownOnBackground = false;
+            if (isConnectMode) {
+                return; // Keep DOM intact so click fires reliably in Connect Mode
+            }
+            isDragging = true;
+            hasMoved = false;
+            selectedNodeId = node.id;
+            selectedLinkId = null;
+            startX = e.clientX - node.x;
+            startY = e.clientY - node.y;
+            setToast(`Selected Node ${node.id} (${node.name || node.role}) - Pos: (${Math.round(node.x)}, ${Math.round(node.y)}), Battery: ${node.energy}J`);
+            render();
+
+            const onMouseMove = (ev) => {
+                if (!isDragging) return;
+                hasMoved = true;
+                let nx = Math.max(30, Math.min(width - 30, ev.clientX - startX));
+                let ny = Math.max(30, Math.min(height - 30, ev.clientY - startY));
+                node.x = nx;
+                node.y = ny;
+                node.depth = Math.round(((ny - 30) / (height - 60)) * 100);
+
+                graph.links.forEach(l => {
+                    if (l.source_id === node.id || l.target_id === node.id) {
+                        const o1 = graph.nodes.find(n => n.id === l.source_id);
+                        const o2 = graph.nodes.find(n => n.id === l.target_id);
+                        if (o1 && o2) l.distance = calculateDistance(o1, o2);
+                    }
+                });
+                render();
+            };
+
+            const onMouseUp = () => {
+                const moved = hasMoved;
+                isDragging = false;
+                window.removeEventListener("mousemove", onMouseMove);
+                window.removeEventListener("mouseup", onMouseUp);
+                if (moved) {
+                    emitGraphSync("move_node", { node_id: node.id, x: node.x, y: node.y, depth: node.depth });
+                } else {
+                    emitGraphSync("select_node", { selected_node_id: node.id });
+                }
+            };
+
+            window.addEventListener("mousemove", onMouseMove);
+            window.addEventListener("mouseup", onMouseUp);
+        });
+
+        g.addEventListener("click", (e) => {
+            e.stopPropagation();
+            mouseDownOnBackground = false;
+            if (isConnectMode) {
+                handleConnectClick(node.id);
+            } else {
+                selectedNodeId = node.id;
+                selectedLinkId = null;
+                render();
+            }
+        });
+
+        nodesLayer.appendChild(g);
+    });
+}
+
+function handleConnectClick(nodeId) {
+    nodeId = parseInt(nodeId, 10);
+    if (Number.isNaN(nodeId)) return;
+
+    if (connectSourceId === null || connectSourceId === undefined) {
+        connectSourceId = nodeId;
+        selectedNodeId = nodeId;
+        selectedLinkId = null;
+        setToast(`Connect Mode: Source Node ${nodeId} selected. Click target sensor to create link.`);
+        render();
+        return;
+    }
+
+    if (connectSourceId === nodeId) {
+        connectSourceId = null;
+        cursorPos = null;
+        setToast("Connect source selection cleared. Click a sensor to start a connection.");
+        render();
+        return;
+    }
+
+    const u = Math.min(connectSourceId, nodeId);
+    const v = Math.max(connectSourceId, nodeId);
+    const lid = `${u}-${v}`;
+    const existingIdx = (graph.links || []).findIndex(
+        l => l.id === lid || (l.source_id === u && l.target_id === v) || (l.source_id === v && l.target_id === u)
+    );
+
+    if (existingIdx >= 0) {
+        // Prevent duplicate link creation without accidentally deleting existing links
+        selectedLinkId = graph.links[existingIdx].id;
+        connectSourceId = null;
+        cursorPos = null;
+        setToast(`Link Node ${u} ↔ Node ${v} already exists (duplicate prevented). Use Delete to remove.`);
+        render();
+        return;
+    }
+
+    const n1 = (graph.nodes || []).find(n => n.id === u);
+    const n2 = (graph.nodes || []).find(n => n.id === v);
+    if (!n1 || !n2) {
+        connectSourceId = null;
+        cursorPos = null;
+        render();
+        return;
+    }
+
+    const dist = calculateDistance(n1, n2);
+    const effRange = Math.max(n1.tx_range || 250, n2.tx_range || 250);
+    const quality = Math.max(0.4, Math.min(1.0, 1.0 - (dist / effRange) * 0.45));
+
+    if (!graph.links) graph.links = [];
+    graph.links.push({
+        id: lid,
+        source_id: u,
+        target_id: v,
+        quality: quality,
+        status: "Active",
+        distance: dist
+    });
+
+    if (dist > effRange) {
+        setToast(`Connected Node ${u} ↔ Node ${v} (${Math.round(dist)}m — exceeds ${Math.round(effRange)}m range).`);
+    } else {
+        setToast(`Connected Node ${u} ↔ Node ${v} (${Math.round(dist)}m).`);
+    }
+
+    selectedLinkId = lid;
+    selectedNodeId = nodeId;
+    connectSourceId = null;
+    cursorPos = null;
+    render();
+    emitGraphSync("connect_link", { source_id: u, target_id: v, link_id: lid });
+}
+
+svg.addEventListener("mousemove", (e) => {
+    if (!isConnectMode || connectSourceId === null || connectSourceId === undefined) return;
+    const rect = svg.getBoundingClientRect();
+    cursorPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    updatePreviewLine();
+});
+
+svg.addEventListener("mousedown", (e) => {
+    mouseDownOnBackground = (e.target === svg || e.target.id === "svgCanvas");
+});
+
+// Canvas background click deselects ONLY when user intentionally clicked empty space
+svg.addEventListener("click", (e) => {
+    if ((e.target !== svg && e.target.id !== "svgCanvas") || !mouseDownOnBackground) {
+        mouseDownOnBackground = false;
+        return;
+    }
+    mouseDownOnBackground = false;
+    containerEl.focus();
+    if (isConnectMode && connectSourceId !== null) {
+        connectSourceId = null;
+        cursorPos = null;
+        setToast("Connect source cleared. Click a sensor to select connection source.");
+    }
+    // Keep the node highlight: it always matches the node open in the Node Editor
+    selectedLinkId = null;
+    render();
+});
+
+// Toolbar Event Listeners
+document.getElementById("btnAddSensor").addEventListener("click", () => {
+    const newId = getNextId();
+    const coords = getStaggeredCoords("sensor");
+    const newNode = {
+        id: newId,
+        name: `Sensor ${newId}`,
+        role: "sensor",
+        x: coords.x,
+        y: coords.y,
+        depth: coords.depth,
+        energy: 100.0,
+        max_energy: 100.0,
+        tx_range: 250.0,
+        status: "Operational"
+    };
+    if (!graph.nodes) graph.nodes = [];
+    graph.nodes.push(newNode);
+    selectedNodeId = newId;
+    selectedLinkId = null;
+    setToast(`Added Sensor ${newId}. Drag to position or click Connect to link sensors.`);
+    render();
+    emitGraphSync("add_node", { node: newNode });
+});
+
+document.getElementById("btnAddSource").addEventListener("click", () => {
+    const newId = getNextId();
+    const coords = getStaggeredCoords("source");
+    const newNode = {
+        id: newId,
+        name: `Source ${newId}`,
+        role: "source",
+        x: coords.x,
+        y: coords.y,
+        depth: coords.depth,
+        energy: 100.0,
+        max_energy: 100.0,
+        tx_range: 250.0,
+        status: "Operational"
+    };
+    if (!graph.nodes) graph.nodes = [];
+    graph.nodes.push(newNode);
+    selectedNodeId = newId;
+    selectedLinkId = null;
+    setToast(`Added Seafloor Source Node ${newId}.`);
+    render();
+    emitGraphSync("add_node", { node: newNode });
+});
+
+document.getElementById("btnAddSink").addEventListener("click", () => {
+    const newId = (!graph.nodes.some(n => n.id === 199)) ? 199 : getNextId();
+    const coords = getStaggeredCoords("sink");
+    const newNode = {
+        id: newId,
+        name: `Sink ${newId}`,
+        role: "sink",
+        x: coords.x,
+        y: coords.y,
+        depth: coords.depth,
+        energy: 100.0,
+        max_energy: 100.0,
+        tx_range: 250.0,
+        status: "Operational"
+    };
+    if (!graph.nodes) graph.nodes = [];
+    graph.nodes.push(newNode);
+    selectedNodeId = newId;
+    selectedLinkId = null;
+    setToast(`Added Surface Gateway Sink Node ${newId}.`);
+    render();
+    emitGraphSync("add_node", { node: newNode });
+});
+
+btnConnect.addEventListener("click", () => {
+    isConnectMode = !isConnectMode;
+    connectSourceId = null;
+    cursorPos = null;
+    btnConnect.classList.toggle("active", isConnectMode);
+    if (isConnectMode) {
+        setToast("Connect Mode Active: Click first sensor, then click second sensor to link.");
+    } else {
+        setToast("Connect Mode deactivated.");
+    }
+    render();
+});
+
+btnRange.addEventListener("click", () => {
+    showRanges = !showRanges;
+    btnRange.classList.toggle("active", showRanges);
+    render();
+});
+
+document.getElementById("btnDelete").addEventListener("click", () => {
+    // A clicked link is deleted first (a node stays highlighted while a link is selected)
+    if (selectedLinkId !== null) {
+        const delLid = selectedLinkId;
+        graph.links = graph.links.filter(l => l.id !== delLid);
+        selectedLinkId = null;
+        setToast(`Deleted Link ${delLid}.`);
+        render();
+        emitGraphSync("delete_link", { link_id: delLid });
+    } else if (selectedNodeId !== null) {
+        const delId = selectedNodeId;
+        graph.nodes = graph.nodes.filter(n => n.id !== delId);
+        graph.links = graph.links.filter(l => l.source_id !== delId && l.target_id !== delId);
+        if (connectSourceId === delId) connectSourceId = null;
+        selectedNodeId = null;
+        setToast(`Deleted Node ${delId} and connected links.`);
+        render();
+        emitGraphSync("delete_node", { node_id: delId });
+    } else {
+        setToast("Select a node or link first to delete.");
+    }
+});
+
+document.getElementById("btnCopyJson").addEventListener("click", () => {
+    navigator.clipboard.writeText(JSON.stringify(graph, null, 2)).then(() => {
+        setToast("Topology JSON copied to clipboard!");
+    }).catch(() => {
+        setToast("Failed to copy JSON.");
+    });
+});
+
+document.getElementById("btnReset").addEventListener("click", () => {
+    graph = JSON.parse(JSON.stringify(initialTemplateGraph));
+    selectedNodeId = null;
+    selectedLinkId = null;
+    connectSourceId = null;
+    cursorPos = null;
+    isConnectMode = false;
+    btnConnect.classList.remove("active");
+    setToast("Canvas reset to initial view.");
+    render();
+    emitGraphSync("reset_canvas", {});
+});
+
+// Keyboard Interaction Handler
+window.addEventListener("keydown", (e) => {
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable || activeEl.tagName === "SELECT")) {
+        return;
+    }
+
+    if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedNodeId !== null || selectedLinkId !== null) {
+            e.preventDefault();
+            document.getElementById("btnDelete").click();
+        }
+    } else if (e.key === "Escape") {
+        if (isConnectMode) {
+            e.preventDefault();
+            isConnectMode = false;
+            connectSourceId = null;
+            cursorPos = null;
+            btnConnect.classList.remove("active");
+            setToast("Connect Mode cancelled.");
+            render();
+        } else if (selectedLinkId !== null) {
+            e.preventDefault();
+            selectedLinkId = null;
+            setToast("Link selection cleared.");
+            render();
+        }
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (selectedNodeId !== null) {
+            const node = graph.nodes.find(n => n.id === selectedNodeId);
+            if (node) {
+                e.preventDefault();
+                const width = svg.clientWidth || 900;
+                const height = svg.clientHeight || 560;
+                const step = e.shiftKey ? 15 : 5;
+
+                if (e.key === "ArrowUp") node.y = Math.max(30, node.y - step);
+                if (e.key === "ArrowDown") node.y = Math.min(height - 30, node.y + step);
+                if (e.key === "ArrowLeft") node.x = Math.max(30, node.x - step);
+                if (e.key === "ArrowRight") node.x = Math.min(width - 30, node.x + step);
+
+                node.depth = Math.round(((node.y - 30) / (height - 60)) * 100);
+
+                graph.links.forEach(l => {
+                    if (l.source_id === node.id || l.target_id === node.id) {
+                        const o1 = graph.nodes.find(n => n.id === l.source_id);
+                        const o2 = graph.nodes.find(n => n.id === l.target_id);
+                        if (o1 && o2) l.distance = calculateDistance(o1, o2);
+                    }
+                });
+
+                setToast(`Node ${node.id} moved to (${Math.round(node.x)}, ${Math.round(node.y)}) | Depth: ${node.depth}m`);
+                render();
+                emitGraphSync("move_node", { node_id: node.id, x: node.x, y: node.y, depth: node.depth });
+            }
+        }
+    } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (activeEl === containerEl || activeEl === svg || (activeEl && activeEl.tagName === "BODY") || selectedNodeId !== null) {
+            if (graph.nodes.length > 0) {
+                e.preventDefault();
+                const ids = graph.nodes.map(n => n.id);
+                const currIdx = ids.indexOf(selectedNodeId);
+                let nextIdx;
+                if (e.shiftKey) {
+                    nextIdx = (currIdx <= 0) ? ids.length - 1 : currIdx - 1;
+                } else {
+                    nextIdx = (currIdx < 0 || currIdx >= ids.length - 1) ? 0 : currIdx + 1;
+                }
+                selectedNodeId = ids[nextIdx];
+                selectedLinkId = null;
+                const selN = graph.nodes.find(n => n.id === selectedNodeId);
+                setToast(`Selected Node ${selectedNodeId} (${selN ? selN.role : ""}) via Tab`);
+                render();
+                // Tell Streamlit so the "Select Node to Inspect" dropdown follows the highlight
+                emitGraphSync("select_node", { selected_node_id: selectedNodeId });
+            }
+        }
+    } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        btnConnect.click();
+    } else if ((e.key === "+" || e.key === "=") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        document.getElementById("btnAddSensor").click();
+    } else if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        btnRange.click();
+    } else if (e.key === "Enter") {
+        if (isConnectMode && selectedNodeId !== null) {
+            e.preventDefault();
+            handleConnectClick(selectedNodeId);
+        }
+    }
+});
+
+// Streamlit Custom Component v1 Listener
+if (canvasMode !== "standalone") {
+    window.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== "streamlit:render") return;
+        const args = msg.args || {};
+
+        if (args.canvas_height) {
+            canvasHeight = args.canvas_height;
+            document.body.style.height = canvasHeight + "px";
+            sendToStreamlit("streamlit:setFrameHeight", { height: canvasHeight + 5 });
+        }
+
+        let needsRender = false;
+        const incomingJson = JSON.stringify(args.graph_dict || {});
+        if (incomingJson !== lastRenderedGraphKey) {
+            lastRenderedGraphKey = incomingJson;
+            graph = JSON.parse(incomingJson);
+            if (!initialTemplateGraph || (initialTemplateGraph.nodes || []).length === 0) {
+                initialTemplateGraph = JSON.parse(incomingJson);
+            }
+            if (connectSourceId !== null && !(graph.nodes || []).some(n => n.id === connectSourceId)) {
+                connectSourceId = null;
+            }
+            needsRender = true;
+        }
+        // Single source of truth: the node open in the Node Editor (sent by Python on EVERY refresh)
+        // is the node highlighted here. A canvas click changes it via emitGraphSync -> Python -> back here.
+        if (args.selected_node_id !== undefined && args.selected_node_id !== null && !isConnectMode
+            && selectedNodeId !== args.selected_node_id) {
+            selectedNodeId = args.selected_node_id;
+            needsRender = true;
+        }
+        lastArgSelectedId = args.selected_node_id;
+        if (needsRender) render();
+    });
+
+    sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+    sendToStreamlit("streamlit:setFrameHeight", { height: canvasHeight + 5 });
+}
+
+window.addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

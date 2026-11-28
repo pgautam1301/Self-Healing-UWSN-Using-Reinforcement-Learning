@@ -1,0 +1,381 @@
+{
+  "format_version": "1.0",
+  "topology_name": "Authoritative NS-3.41 Reflected Topology",
+  "description": "Verified 12-node inclined acoustic corridor with Sensor 5 failure at t = 50.0s.",
+  "node_count": 12,
+  "link_count": 38,
+  "source_id": 12,
+  "sink_id": 11,
+  "target_pos": [
+    500.0,
+    500.0,
+    100.0
+  ],
+  "scheduled_failures": [
+    {
+      "node_id": 5,
+      "container_index": 5,
+      "failure_time": 50.0
+    }
+  ],
+  "nodes": [
+    {
+      "id": 12,
+      "name": "Source Node (Node 12)",
+      "role": "source",
+      "container_index": 0,
+      "x": 50.0,
+      "y": 50.0,
+      "z": 0.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": true,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Seafloor application traffic generator"
+    },
+    {
+      "id": 1,
+      "name": "Sensor 1",
+      "role": "sensor",
+      "container_index": 1,
+      "x": 90.0,
+      "y": 90.0,
+      "z": 10.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 2,
+      "name": "Sensor 2",
+      "role": "sensor",
+      "container_index": 2,
+      "x": 130.0,
+      "y": 130.0,
+      "z": 18.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 3,
+      "name": "Sensor 3",
+      "role": "sensor",
+      "container_index": 3,
+      "x": 170.0,
+      "y": 170.0,
+      "z": 26.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 4,
+      "name": "Sensor 4",
+      "role": "sensor",
+      "container_index": 4,
+      "x": 210.0,
+      "y": 210.0,
+      "z": 34.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 5,
+      "name": "Sensor 5",
+      "role": "sensor_failed",
+      "container_index": 5,
+      "x": 250.0,
+      "y": 250.0,
+      "z": 42.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Scheduled Failure at 50.0s",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": true,
+      "failure_time": 50.0,
+      "notes": "Scheduled failure subject"
+    },
+    {
+      "id": 6,
+      "name": "Sensor 6",
+      "role": "sensor",
+      "container_index": 6,
+      "x": 290.0,
+      "y": 290.0,
+      "z": 50.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 7,
+      "name": "Sensor 7",
+      "role": "sensor",
+      "container_index": 7,
+      "x": 330.0,
+      "y": 330.0,
+      "z": 58.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 8,
+      "name": "Sensor 8",
+      "role": "sensor",
+      "container_index": 8,
+      "x": 370.0,
+      "y": 370.0,
+      "z": 66.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 9,
+      "name": "Sensor 9",
+      "role": "sensor",
+      "container_index": 9,
+      "x": 410.0,
+      "y": 410.0,
+      "z": 74.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 10,
+      "name": "Sensor 10",
+      "role": "sensor",
+      "container_index": 10,
+      "x": 450.0,
+      "y": 450.0,
+      "z": 82.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": false,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Intermediate acoustic relay"
+    },
+    {
+      "id": 11,
+      "name": "Surface Sink (Node 11)",
+      "role": "sink",
+      "container_index": 11,
+      "x": 500.0,
+      "y": 500.0,
+      "z": 100.0,
+      "initial_energy": 100.0,
+      "tx_range": 250.0,
+      "status": "Operational",
+      "is_source": false,
+      "is_sink": true,
+      "is_failed": false,
+      "failure_time": -1.0,
+      "notes": "Surface gateway data collector"
+    }
+  ],
+  "links": [
+    {
+      "u": 1,
+      "v": 2
+    },
+    {
+      "u": 1,
+      "v": 3
+    },
+    {
+      "u": 1,
+      "v": 4
+    },
+    {
+      "u": 1,
+      "v": 5
+    },
+    {
+      "u": 1,
+      "v": 12
+    },
+    {
+      "u": 2,
+      "v": 3
+    },
+    {
+      "u": 2,
+      "v": 4
+    },
+    {
+      "u": 2,
+      "v": 5
+    },
+    {
+      "u": 2,
+      "v": 6
+    },
+    {
+      "u": 2,
+      "v": 12
+    },
+    {
+      "u": 3,
+      "v": 4
+    },
+    {
+      "u": 3,
+      "v": 5
+    },
+    {
+      "u": 3,
+      "v": 6
+    },
+    {
+      "u": 3,
+      "v": 7
+    },
+    {
+      "u": 3,
+      "v": 12
+    },
+    {
+      "u": 4,
+      "v": 5
+    },
+    {
+      "u": 4,
+      "v": 6
+    },
+    {
+      "u": 4,
+      "v": 7
+    },
+    {
+      "u": 4,
+      "v": 8
+    },
+    {
+      "u": 4,
+      "v": 12
+    },
+    {
+      "u": 5,
+      "v": 6
+    },
+    {
+      "u": 5,
+      "v": 7
+    },
+    {
+      "u": 5,
+      "v": 8
+    },
+    {
+      "u": 5,
+      "v": 9
+    },
+    {
+      "u": 6,
+      "v": 7
+    },
+    {
+      "u": 6,
+      "v": 8
+    },
+    {
+      "u": 6,
+      "v": 9
+    },
+    {
+      "u": 6,
+      "v": 10
+    },
+    {
+      "u": 7,
+      "v": 8
+    },
+    {
+      "u": 7,
+      "v": 9
+    },
+    {
+      "u": 7,
+      "v": 10
+    },
+    {
+      "u": 7,
+      "v": 11
+    },
+    {
+      "u": 8,
+      "v": 9
+    },
+    {
+      "u": 8,
+      "v": 10
+    },
+    {
+      "u": 8,
+      "v": 11
+    },
+    {
+      "u": 9,
+      "v": 10
+    },
+    {
+      "u": 9,
+      "v": 11
+    },
+    {
+      "u": 10,
+      "v": 11
+    }
+  ]
+}
