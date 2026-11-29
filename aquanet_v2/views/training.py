@@ -1,13 +1,14 @@
 """
-training.py - "Training" tab: proof that the RL agent learns.
+training.py - "Training" tab: the place where you DO things with the agent.
 
-* Train: run several simulations (episodes) in a row; each starts from the
-  Q-values the previous one learned.
-* Learning curves: PDR / timeouts per episode and Q-values per episode.
-* Untrained vs trained test: the same failure, same seed, learning OFF,
-  once with an empty agent (rules only) and once with the trained agent.
+  1. Train the agent   run several simulations (episodes) in a row; each starts from what the
+                       previous one learned. Afterwards a short result is shown.
+  2. Test              untrained vs trained agent on the same failure and seed, learning off.
+
+After training it shows the learning charts and what the agent knows now.
 """
 
+import random
 from datetime import datetime
 
 import pandas as pd
@@ -15,23 +16,62 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from models.uwsn_graph import NetworkGraph, get_template_topology
-from theme import render_header, render_alert, COLOR_LIME_ACCENT, COLOR_WARM_SAND, COLOR_FAILURE_RED
-from utils.rl_learning import agent_info, reset_agent
+from theme import render_header, render_alert, COLOR_LIME_ACCENT, COLOR_FAILURE_RED
+from utils.rl_learning import agent_info, reset_agent, network_changes
 from utils.run_store import run_with_agent, list_runs, load_run, failure_summary, q_dict
-from views.results_common import explain_box, PLOT_LAYOUT, render_metrics_row
+from views.results_common import explain_box, PLOT_LAYOUT
+from views.history import _q_cards_html
 
 LINE_COLORS = ["#C5D86D", "#E5A875", "#D96C63", "#8FBF9F", "#F1F0E8", "#B39DDB", "#7FB3A8", "#E8C547"]
 
 
-def _agent_table(table):
-    rows = []
-    for node in sorted(table):
-        nbs = table[node]
-        best = max(nbs, key=nbs.get) if nbs else None
-        for nb in sorted(nbs):
-            rows.append({"Node": node, "Next hop": nb, "Q-value": round(nbs[nb], 2),
-                         "Best choice": "★" if nb == best else ""})
-    return pd.DataFrame(rows)
+def _learning_charts(session: str) -> None:
+    """The two charts that prove learning, for one training session."""
+    eps = sorted([r for r in list_runs("training") if r.get("training_session") == session],
+                 key=lambda r: r.get("episode") or 0)
+    full = [f for f in (load_run(r["run_id"]) for r in eps) if f]
+    if not eps:
+        return
+    varied = len({r.get("failure_text") for r in eps}) > 1
+    xs = [r["episode"] for r in eps]
+    xaxis = dict(title="Episode", dtick=1)
+    if varied:   # show which sensor failed under each episode number
+        xaxis = dict(title="Episode (sensor that failed)", tickvals=xs,
+                     ticktext=[f"{r['episode']}<br>✗{(r.get('failure_text') or '—').split(' fails')[0].replace('Node ', '')}"
+                               for r in eps])
+    c1, c2 = st.columns(2)
+    with c1:
+        fig = go.Figure()
+        fig.add_scatter(x=[r["episode"] for r in eps], y=[r["pdr"] for r in eps], mode="lines+markers",
+                        name="Delivered (%)", line=dict(color=COLOR_LIME_ACCENT, width=3))
+        fig.add_bar(x=[r["episode"] for r in eps], y=[r["ack_timeouts"] for r in eps], name="ACK timeouts",
+                    marker_color=COLOR_FAILURE_RED, opacity=0.55, yaxis="y2")
+        fig.update_layout(title="Delivery and timeouts per episode", height=320, xaxis=xaxis,
+                          yaxis=dict(title="Delivered (%)"),
+                          yaxis2=dict(title="Timeouts", overlaying="y", side="right", showgrid=False), **PLOT_LAYOUT)
+        st.plotly_chart(fig, use_container_width=True, theme=None, key=f"tr_pdr_{session}")
+    with c2:
+        src = next((n["id"] for n in (full[0]["topology"]["nodes"] if full else []) if n.get("role") == "source"), None)
+        if src is not None:
+            fig2 = go.Figure()
+            nbs = sorted({nb for f in full for nb in q_dict(f.get("q_after")).get(src, {})})
+            for i, nb in enumerate(nbs):
+                fig2.add_scatter(x=[f["episode"] for f in full],
+                                 y=[q_dict(f.get("q_after")).get(src, {}).get(nb) for f in full],
+                                 mode="lines+markers", name=f"Q({src}→{nb})",
+                                 line=dict(color=LINE_COLORS[i % len(LINE_COLORS)], width=3))
+            fig2.update_layout(title=f"What the source (Node {src}) learned about each neighbour", height=320,
+                               xaxis=xaxis, yaxis=dict(title="Q-value (higher = better)"),
+                               **PLOT_LAYOUT)
+            st.plotly_chart(fig2, use_container_width=True, theme=None, key=f"tr_q_{session}")
+    if varied:
+        st.caption("A different sensor failed in each episode (✗ under the episode number). Left: delivery should "
+                   "stay high and timeouts should drop as the agent learns more backups. Right: a neighbour's Q drops "
+                   "in the episodes where it failed and recovers when it works again, so the agent learns which "
+                   "neighbours are reliable overall.")
+    else:
+        st.caption("Left: delivery should stay high and timeouts should drop. Right: the failed neighbour's Q goes down "
+                   "and the backup's Q goes up, so the source learns to prefer the backup.")
 
 
 def _first_hop_choices(rec, before_fail: bool):
@@ -45,6 +85,49 @@ def _first_hop_choices(rec, before_fail: bool):
         if s["node"] == src and ((s["time"] < t_fail) == before_fail):
             counts[s["selected"]] = counts.get(s["selected"], 0) + 1
     return ", ".join(f"Node {k}: {v}×" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])) or "—"
+
+
+def _failure_candidates(graph: NetworkGraph) -> list:
+    """Sensors that may fail in a 'vary the failure' episode: not the source or sink, and the
+    source can still reach the sink without them (otherwise there is nothing to learn)."""
+    relays = sorted(nid for nid, n in graph.nodes.items() if n.role not in ("source", "sink"))
+    srcs, snks = graph.get_source_nodes(), graph.get_sink_nodes()
+    if not srcs or not snks:
+        return relays
+    g = NetworkGraph.from_dict(graph.to_dict())
+    g.sync_links_with_range()
+    for n in g.nodes.values():
+        if n.status == "Failed":
+            n.status = "Operational"
+    ok = [nid for nid in relays if g.find_path(srcs[0].id, snks[0].id, excluded_nodes={nid})]
+    return ok or relays
+
+
+def _episode_graph(graph: NetworkGraph, node_id: int, fail_time: float) -> NetworkGraph:
+    """A copy of the network where only `node_id` fails at `fail_time` (the user's network is not changed)."""
+    g = NetworkGraph.from_dict(graph.to_dict())
+    for n in g.nodes.values():
+        if n.status == "Failed":
+            n.status = "Operational"
+        n.failure_time = None
+    g.failure_config.failed_nodes = [node_id]
+    g.failure_config.failed_links = []
+    g.failure_config.failure_time = float(fail_time)
+    g.nodes[node_id].status = "Failed"
+    return g
+
+
+def _change_text(diff: dict) -> str:
+    parts = []
+    if diff["nodes_added"]:
+        parts.append("sensors added: " + ", ".join(map(str, diff["nodes_added"])))
+    if diff["nodes_removed"]:
+        parts.append("sensors removed: " + ", ".join(map(str, diff["nodes_removed"])))
+    if diff["links_added"]:
+        parts.append("new links: " + ", ".join(l.replace("-", "↔") for l in diff["links_added"]))
+    if diff["links_removed"]:
+        parts.append("lost links: " + ", ".join(l.replace("-", "↔") for l in diff["links_removed"]))
+    return "; ".join(parts)
 
 
 def render_training_view() -> None:
@@ -65,26 +148,44 @@ def render_training_view() -> None:
         "While training, 10% of decisions try a random neighbour (exploration) so the agent can discover better paths."
     )
 
+    # What the agent knows now (before / after you train)
     agent = agent_info(graph.name)
-    st.markdown("### 1. Current trained agent")
-    a1, a2, a3 = st.columns([1, 1, 1])
-    a1.metric("Network", graph.name)
-    a2.metric("Episodes learned", agent["runs_trained"])
-    a3.metric("Last updated", agent["last_updated"] or "—")
-    if agent["table"]:
-        with st.expander("Show the agent's Q-table (all nodes)", expanded=False):
-            st.dataframe(_agent_table(agent["table"]), use_container_width=True, hide_index=True)
+    st.markdown("### What the agent knows now")
+    changes = network_changes(graph) if agent["exists"] else None
+    if changes:
+        render_alert(
+            "<strong>The network changed since the agent last learned on it</strong> ("
+            + _change_text(changes) + "). The old Q-values are still used and new links start at 0. "
+            "After a big change, tick <strong>Start from scratch</strong> below for a clean start.",
+            alert_type="warning",
+        )
+    if agent["exists"]:
+        last = st.session_state.get("training_last")
+        before_q = q_dict(last.get("before_q")) if (last and last.get("network") == graph.name) else {}
+        st.caption(f"{agent['runs_trained']} episodes learned · last updated {agent['last_updated'] or '—'} · "
+                   "Q(node → next hop), ★ = each sensor's best next hop"
+                   + (" · ▲/▼ = change from the last training" if before_q else ""))
+        st.markdown(_q_cards_html(agent["table"], before_q, set(graph.failure_config.failed_nodes)),
+                    unsafe_allow_html=True)
     else:
-        st.caption("The agent has not been trained on this network yet — all Q-values are 0.")
+        st.caption("Not trained yet: every Q-value is 0, so only the rules decide.")
 
-    # ---------------- Train ----------------
-    st.markdown("### 2. Train the agent")
-    st.caption(f"Failure condition used in every episode: **{failure_summary(graph)}** (change it in Build Network).")
+    # ---------------- 1. Train ----------------
+    st.markdown("### 1. Train the agent")
     t1, t2, t3, t4 = st.columns([1, 1, 1, 1])
     episodes = t1.slider("Episodes", 2, 15, 5)
     packets = t2.slider("Packets per episode", 20, 100, 40, step=10)
-    fresh = t3.checkbox("Start from scratch (forget the old agent)", value=False)
+    fresh = t3.checkbox("Start from scratch (forget the old agent)", value=bool(changes))
+    vary = t3.checkbox("Vary the failure in each episode", value=False,
+                       help="Each episode fails a different sensor at a random time, so the agent "
+                            "learns a backup for every sensor, not only for one failure.")
     go_train = t4.button("🎓 Train agent", type="primary", use_container_width=True, key="btn_train_agent")
+    candidates = _failure_candidates(graph) if vary else []
+    if vary:
+        st.caption("Each episode: one of sensors **" + ", ".join(map(str, candidates))
+                   + "** fails at a random time (taking turns). Your failure setting in Build Network is not changed.")
+    else:
+        st.caption(f"Failure condition used in every episode: **{failure_summary(graph)}** (change it in Build Network).")
 
     if st.session_state.get("training_error"):
         render_alert(st.session_state.pop("training_error"), alert_type="error")
@@ -92,12 +193,27 @@ def render_training_view() -> None:
     if go_train:
         if fresh:
             reset_agent(graph.name)
-        session = "train_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+        before_info = agent_info(graph.name)
+        before_count = before_info["runs_trained"]
+        before_q = {str(n): {str(nb): q for nb, q in v.items()} for n, v in before_info["table"].items()}
+        now = datetime.now()
+        session = "train_" + now.strftime("%Y%m%d_%H%M%S")
+        seed_base = int(now.timestamp()) % 9000   # new random situations in every session
         bar = st.progress(0.0, text="Starting training...")
         done = 0
+        rng = random.Random(seed_base)
+        order = list(candidates)
+        rng.shuffle(order)
         for ep in range(1, episodes + 1):
-            bar.progress((ep - 1) / episodes, text=f"Episode {ep}/{episodes} running in NS-3...")
-            rec = run_with_agent(graph, packet_count=packets, packet_interval=1.0, seed=100 + ep,
+            ep_graph = graph
+            label = ""
+            if vary and order:
+                fail_node = order[(ep - 1) % len(order)]
+                fail_time = max(5, round(rng.uniform(0.2, 0.6) * packets))
+                ep_graph = _episode_graph(graph, fail_node, fail_time)
+                label = f" (node {fail_node} fails at {fail_time}s)"
+            bar.progress((ep - 1) / episodes, text=f"Episode {ep}/{episodes} running in NS-3{label}...")
+            rec = run_with_agent(ep_graph, packet_count=packets, packet_interval=1.0, seed=seed_base + ep,
                                  use_trained_agent=True, learn=True, kind="training",
                                  training_session=session, episode=ep)
             if not rec.get("success"):
@@ -105,60 +221,38 @@ def render_training_view() -> None:
                 break
             done += 1
         bar.progress(1.0, text=f"Training finished: {done} episodes.")
+        if done:
+            st.session_state.training_last = {
+                "session": session, "network": graph.name, "done": done, "fresh": fresh, "vary": bool(vary and order),
+                "before": before_count, "after": agent_info(graph.name)["runs_trained"], "before_q": before_q,
+            }
         st.session_state.training_selected_session = session
         st.rerun()
 
-    # ---------------- Learning curves ----------------
-    st.markdown("### 3. Learning progress")
-    runs = [r for r in list_runs("training") if r.get("topology_name") == graph.name]
-    sessions = []
-    for r in runs:
-        if r.get("training_session") and r["training_session"] not in sessions:
-            sessions.append(r["training_session"])
-    if not sessions:
-        st.info("No training yet for this network. Click **Train agent** above.")
-    else:
-        default = st.session_state.get("training_selected_session")
-        idx = sessions.index(default) if default in sessions else 0
-        sess = st.selectbox("Training session", sessions, index=idx,
-                            format_func=lambda s: f"{s.replace('train_', '')} ({sum(1 for r in runs if r.get('training_session') == s)} episodes)")
-        eps = sorted([r for r in runs if r.get("training_session") == sess], key=lambda r: r.get("episode") or 0)
-        df = pd.DataFrame([{
-            "Episode": r["episode"], "Run": r["run_id"], "Started from": "trained" if r["started_trained"] else "untrained",
-            "Delivered": f"{r['rx']}/{r['tx']}", "PDR (%)": r["pdr"], "ACK timeouts": r["ack_timeouts"],
-            "Recovery time (s)": f"{r['recovery_time']:.2f}" if r["recovery_time"] is not None else "—", "Energy used (J)": round(r["total_energy"] or 0, 2),
-        } for r in eps])
+    # Result of the training that just finished
+    last = st.session_state.get("training_last")
+    if last and last.get("network") == graph.name:
+        render_alert(
+            f"<strong>Training finished: {last['done']} episodes.</strong> The trained agent was updated: "
+            f"episodes learned {last['before']} → <strong>{last['after']}</strong>"
+            + (" (started from scratch)." if last["fresh"] else ".")
+            + " Every later run that starts from the trained agent uses these new Q-values.",
+            alert_type="success",
+        )
+        eps = sorted([r for r in list_runs("training") if r.get("training_session") == last["session"]],
+                     key=lambda r: r.get("episode") or 0)
+        _learning_charts(last["session"])
+        if eps:
+            with st.expander("Show the episode table", expanded=False):
+                st.dataframe(pd.DataFrame([{
+                    "Episode": r["episode"], "Run": r["run_id"], "Failure": r.get("failure_text", "—"),
+                    "Delivered": f"{r['rx']}/{r['tx']}",
+                    "PDR (%)": r["pdr"], "ACK timeouts": r["ack_timeouts"],
+                    "Recovery (s)": f"{r['recovery_time']:.2f}" if r["recovery_time"] is not None else "—",
+                } for r in eps]), use_container_width=True, hide_index=True)
 
-        c1, c2 = st.columns(2)
-        with c1:
-            fig = go.Figure()
-            fig.add_scatter(x=df["Episode"], y=df["PDR (%)"], mode="lines+markers", name="PDR (%)", line=dict(color=COLOR_LIME_ACCENT, width=3))
-            fig.add_bar(x=df["Episode"], y=df["ACK timeouts"], name="ACK timeouts", marker_color=COLOR_FAILURE_RED, opacity=0.55, yaxis="y2")
-            fig.update_layout(title="Delivery and timeouts per episode", height=330,
-                              xaxis=dict(title="Episode", dtick=1), yaxis=dict(title="PDR (%)"),
-                              yaxis2=dict(title="Timeouts", overlaying="y", side="right", showgrid=False), **PLOT_LAYOUT)
-            st.plotly_chart(fig, use_container_width=True, theme=None, key="train_pdr")
-        with c2:
-            full = [load_run(r["run_id"]) for r in eps]
-            full = [f for f in full if f]
-            nodes = sorted({int(n) for f in full for n in f.get("q_after", {})})
-            src_default = next((n["id"] for n in (full[0]["topology"]["nodes"] if full else []) if n.get("role") == "source"), None)
-            node_sel = st.selectbox("Show Q-values of node", nodes, index=nodes.index(src_default) if src_default in nodes else 0) if nodes else None
-            if node_sel is not None:
-                fig2 = go.Figure()
-                nbs = sorted({int(nb) for f in full for nb in q_dict(f.get("q_after")).get(node_sel, {})})
-                for i, nb in enumerate(nbs):
-                    ys = [q_dict(f.get("q_after")).get(node_sel, {}).get(nb) for f in full]
-                    fig2.add_scatter(x=[f["episode"] for f in full], y=ys, mode="lines+markers",
-                                     name=f"Q({node_sel}→{nb})", line=dict(color=LINE_COLORS[i % len(LINE_COLORS)], width=3))
-                fig2.update_layout(title=f"How Node {node_sel}'s Q-values changed", height=330,
-                                   xaxis=dict(title="Episode", dtick=1), yaxis=dict(title="Q-value (end of episode)"), **PLOT_LAYOUT)
-                st.plotly_chart(fig2, use_container_width=True, theme=None, key="train_q")
-        st.dataframe(df, use_container_width=True, hide_index=True)
-        st.caption("Every episode is saved in **History**, where you can replay it and see its before/after tables.")
-
-    # ---------------- Proof: untrained vs trained ----------------
-    st.markdown("### 4. Test: untrained vs trained agent")
+    # ---------------- 2. Test: untrained vs trained ----------------
+    st.markdown("### 2. Test: untrained vs trained agent")
     st.caption(
         "Runs the same network, same failure and same random seed twice with learning switched OFF: "
         "once with an empty agent (only the heuristic rules decide) and once with the trained agent."
@@ -204,4 +298,3 @@ def render_training_view() -> None:
                 )
             st.caption("Note: a few ACK timeouts can happen even without failures - two acoustic packets can collide. "
                        "That is why a node needs 2 timeouts in a row before it marks a neighbour as failed.")
-            st.caption(f"Saved in History as {u['run_id']} (untrained) and {t['run_id']} (trained).")

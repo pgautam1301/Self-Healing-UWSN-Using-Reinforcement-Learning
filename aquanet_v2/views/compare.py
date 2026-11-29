@@ -160,10 +160,11 @@ def render_compare_view() -> None:
     )
 
     agent = agent_info(graph.name)
-    c1, c2, c3 = st.columns(3)
+    c1, c2 = st.columns(2)
     c1.metric("Network", f"{graph.name} ({len(graph.nodes)} nodes)")
     c2.metric("Failure", failure_summary(graph))
-    c3.metric("Trained agent", f"{agent['runs_trained']} episodes" if agent["exists"] else "Not trained yet")
+    st.caption("The network and the failure are the ones set in **Build Network** — change them there to compare "
+               "on a different setup.")
     if not graph.failure_config.failed_nodes:
         st.warning("No failure is set. Set a sensor to fail in **Build Network → Fault Injection** to test self-healing.")
     if not agent["exists"]:
@@ -176,11 +177,15 @@ def render_compare_view() -> None:
         chosen = []
         for i, (a, info) in enumerate(AGENTS.items()):
             with cols[i]:
-                if st.checkbox(info["short"], value=True, key=f"cmp_{a}", help=info["how"]):
+                if st.checkbox(info["short"], value=(a in ("rl_trained", "rules", "dbr")), key=f"cmp_{a}", help=info["how"]):
                     chosen.append(a)
         f1, f2 = st.columns(2)
         packets = f1.slider("Packets per run", 20, 100, 50, step=10)
-        seeds = f2.slider("Repeats per agent (different random seeds)", 1, 5, 3)
+        seeds = f2.slider("Runs per agent", 1, 5, 3,
+                          help="How many times each agent is run. Each run uses a different random seed "
+                               "(slightly different sound timing and losses), and the results are averaged, "
+                               "so one lucky or unlucky run does not decide the winner. All agents get the "
+                               "same seeds, so the test stays fair.")
         go_btn = st.form_submit_button("⚖️ Run comparison", type="primary", use_container_width=True)
 
     if go_btn and chosen:
@@ -190,7 +195,7 @@ def render_compare_view() -> None:
         done, errors = 0, []
         for s in range(1, seeds + 1):
             for a in chosen:
-                bar.progress(done / total, text=f"Running {AGENTS[a]['short']} (seed {s}/{seeds}) in NS-3...")
+                bar.progress(done / total, text=f"Running {AGENTS[a]['short']} (run {s}/{seeds}) in NS-3...")
                 rec = run_with_agent(graph, packet_count=packets, seed=200 + s, kind="comparison",
                                      agent_label=a, comparison_id=cmp_id, **AGENTS[a]["kw"])
                 if not rec.get("success"):
@@ -337,4 +342,3 @@ def _render_results(runs: List[Dict[str, Any]]) -> None:
                 f"{AGENTS[a]['short']}</b>: {AGENTS[a]['how']}</div>" for a in order),
         unsafe_allow_html=True,
     )
-    st.caption("All runs are saved in History (type: Comparison run) where each one can be replayed.")

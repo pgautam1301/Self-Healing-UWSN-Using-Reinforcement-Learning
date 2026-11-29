@@ -229,6 +229,34 @@ class NetworkGraph:
                 quality = max(0.4, min(1.0, 1.0 - (dist / eff_range) * 0.45))
                 self.links[lid] = Link(node_id, other_id, quality=quality, distance=dist)
 
+    def sync_links_with_range(self) -> None:
+        """
+        Make the drawn links match what NS-3 really does: underwater sound reaches every sensor
+        within range, so two nodes are neighbours exactly when their distance is within BOTH
+        acoustic ranges (data one way, ACK back the other way).
+          * in range, no link drawn  -> link added automatically
+          * link drawn, out of range -> status "Too far" (kept on the canvas, never used for routing)
+          * "Too far" link back in range -> "Active" again
+        """
+        ids = sorted(self.nodes)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                n1, n2 = self.nodes[a], self.nodes[b]
+                dist = n1.distance_to(n2)
+                reach = min(n1.tx_range, n2.tx_range)
+                lid = f"{a}-{b}"
+                link = self.links.get(lid)
+                if dist <= reach:
+                    if link is None:
+                        q = max(0.4, min(1.0, 1.0 - (dist / reach) * 0.45)) if reach > 0 else 0.95
+                        self.links[lid] = Link(a, b, quality=q, distance=dist)
+                    elif link.status == "Too far":
+                        link.status = "Active"
+                elif link is not None:
+                    link.status = "Too far"
+                if lid in self.links:
+                    self.links[lid].distance = dist
+
     def recompute_all_distances(self):
         """Updates distance on all links."""
         for link in self.links.values():
@@ -238,7 +266,7 @@ class NetworkGraph:
     def get_neighbors(self, node_id: int, active_only: bool = False) -> List[int]:
         neighbors = []
         for link in self.links.values():
-            if active_only and link.status != "Active":
+            if link.status == "Too far" or (active_only and link.status != "Active"):
                 continue
             if link.source_id == node_id:
                 neighbors.append(link.target_id)
@@ -443,6 +471,7 @@ class NetworkGraph:
 
     def validate_topology(self) -> Tuple[bool, List[str]]:
         """Validates if network is runnable (has source, sink, and connected path)."""
+        self.sync_links_with_range()
         issues = []
         sources = self.get_source_nodes()
         sinks = self.get_sink_nodes()
@@ -508,7 +537,7 @@ class NetworkGraph:
                 if lid in excluded_links:
                     continue
                 link = self.links.get(lid)
-                if link and link.status == "Disabled":
+                if link and link.status in ("Disabled", "Too far"):
                     continue
 
                 cost = link.distance / max(0.1, link.quality) if link else 100.0
@@ -524,6 +553,7 @@ class NetworkGraph:
         Computes both the primary routing path and the self-healing alternate route
         given the current failure configuration.
         """
+        self.sync_links_with_range()
         sources = self.get_source_nodes()
         sinks = self.get_sink_nodes()
         if not sources or not sinks:

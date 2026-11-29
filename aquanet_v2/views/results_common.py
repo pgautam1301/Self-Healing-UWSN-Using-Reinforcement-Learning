@@ -5,6 +5,7 @@ results_common.py - Shared, plain-language result panels used by Simulation, Tra
   render_before_after(record)  before vs after: metrics, routes, energy, Q-values
 """
 
+import math
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -47,14 +48,25 @@ def render_replay(record: Dict[str, Any], key: str = "replay") -> None:
     """Packet animation with the live Q-table of every node underneath (both follow the same clock)."""
     events = record.get("events") or load_events(record)
     graph = NetworkGraph.from_dict(record["topology"])
+    graph.sync_links_with_range()
+    graph.links = {k: l for k, l in graph.links.items() if l.status != "Too far"}  # replay shows real neighbours only
     sim_len = 3.0 + record.get("packet_count", 50) * record.get("packet_interval", 1.0) + 10.0
     # Q panel height: one card per non-sink node, ~7 cards per row, one line per neighbour
     n_cards = max(1, sum(1 for n in graph.nodes.values() if n.role != "sink"))
     nb_counts = [len(v) for v in (record.get("q_after") or {}).values()] or [1]
     q_h = 60 + ((n_cards + 6) // 7) * (34 + 19 * max(1, max(nb_counts)))
+    # Highlight the routes the packets REALLY took in this run (not the Build Network estimate):
+    # normal route = most common path before the failure, detour = most common path after it.
+    sink_id = next((n.id for n in graph.nodes.values() if n.role == "sink"), None)
+    real = route_summary(record.get("selections", []), sink_id,
+                         record.get("failure_time") if record.get("failed_nodes") else None,
+                         record.get("failed_nodes"))
+    routing = graph.compute_simulation_routing()
+    routing["primary_path"] = real.get("before") or []
+    routing["recovery_path"] = real.get("after") if real.get("after") != real.get("before") else []
     html = render_sim_player_html(
         graph.to_dict(),
-        graph.compute_simulation_routing(),
+        routing,
         events=events,
         sim_duration=float(sim_len),
         auto_play=False,
@@ -116,15 +128,41 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
         unsafe_allow_html=True,
     )
 
-    tab_q, tab_e, tab_steps, tab_dec = st.tabs([
-        "Q-values: before vs after", "Energy: before vs after", "Every learning step", "Routing decisions",
+    # --- Main picture: what the agent learned in this run ---
+    before = q_dict(record.get("q_before"))
+    after = q_dict(record.get("q_after"))
+    rows = before_after_rows(before, after, record.get("failed_nodes"))
+    st.markdown("#### What the agent learned in this run")
+    if not record.get("learn", True):
+        st.caption("Learning was **off** for this run (test), so the Q-values did not change.")
+    if rows:
+        labels = [f"{r['Node']}→{r['Next hop']}" for r in rows]
+        fig = go.Figure()
+        before_vals = [r["Q before"] for r in rows]
+        fig.add_bar(name="Q before", x=labels, y=before_vals, marker_color=COLOR_WARM_SAND,
+                    text=[f"{v:.1f}" for v in before_vals], textposition="outside")
+        fig.add_bar(name="Q after", x=labels, y=[r["Q after"] for r in rows], marker_color=COLOR_LIME_ACCENT,
+                    text=[f"{r['Q after']:.1f}" for r in rows], textposition="outside")
+        fig.update_layout(barmode="group", title="Q(node → next hop) before and after this run (higher = better next hop)",
+                          height=360, **PLOT_LAYOUT)
+        st.plotly_chart(fig, use_container_width=True, theme=None, key=f"{key}_qbar")
+        failed = set(record.get("failed_nodes") or [])
+        dropped = [f"{r['Node']}→{r['Next hop']}" for r in rows if r["Next hop"] in failed and r["Change"] < -0.5]
+        text = "Started untrained, so every \"before\" value is 0. " if not before else "Started from the trained agent. "
+        if dropped:
+            text += f"The links to the failed sensor ({', '.join(dropped)}) went down: the agent learned to avoid it. "
+        text += "Green bar higher than orange = the agent learned that next hop is good."
+        st.caption(text)
+    else:
+        st.info("No Q-values were recorded for this run.")
+
+    details = st.expander("Show details (tables, energy, every learning step, every routing decision)", expanded=False)
+    tab_q, tab_e, tab_steps, tab_dec = details.tabs([
+        "Q-value table", "Energy: before vs after", "Every learning step", "Routing decisions",
     ])
 
     # --- Q before / after ---
     with tab_q:
-        before = q_dict(record.get("q_before"))
-        after = q_dict(record.get("q_after"))
-        rows = before_after_rows(before, after, record.get("failed_nodes"))
         if not before:
             st.caption("This run started with an **untrained** agent, so every Q-value started at 0.")
         else:
@@ -139,12 +177,6 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
             st.dataframe(df.style.map(_color, subset=["Change"]).format(
                 {"Q before": "{:.2f}", "Q after": "{:.2f}", "Change": "{:+.2f}"}),
                 use_container_width=True, hide_index=True)
-            labels = [f"{r['Node']}→{r['Next hop']}" for r in rows]
-            fig = go.Figure()
-            fig.add_bar(name="Q before", x=labels, y=[r["Q before"] for r in rows], marker_color="#718B68")
-            fig.add_bar(name="Q after", x=labels, y=[r["Q after"] for r in rows], marker_color=COLOR_LIME_ACCENT)
-            fig.update_layout(barmode="group", title="Q(node → next hop) before and after this run", height=340, **PLOT_LAYOUT)
-            st.plotly_chart(fig, use_container_width=True, theme=None, key=f"{key}_qbar")
         else:
             st.info("No Q-values were recorded for this run.")
 
@@ -163,12 +195,28 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
                     "Used (%)": round(100.0 * e["consumed"] / e["initial"], 1) if e["initial"] else 0.0,
                 })
             st.dataframe(pd.DataFrame(erows), use_container_width=True, hide_index=True)
+            # One battery bar per sensor: green = energy left, orange = energy used in this run.
+            # The whole bar is the battery at the start, so the orange part is "before minus after".
+            failed = set(record.get("failed_nodes") or [])
+            erows_sorted = sorted(erows, key=lambda r: r["Used (J)"])
+            names = [f"Node {r['Node']}" + (" (failed)" if r["Node"] in failed else "") for r in erows_sorted]
             fig = go.Figure()
-            fig.add_bar(name="Before", x=[str(r["Node"]) for r in erows], y=[r["Energy before (J)"] for r in erows], marker_color="#718B68")
-            fig.add_bar(name="After", x=[str(r["Node"]) for r in erows], y=[r["Energy after (J)"] for r in erows], marker_color=COLOR_WARM_SAND)
-            fig.update_layout(barmode="group", title="Battery energy of each node (J)", height=320, **PLOT_LAYOUT)
+            fig.add_bar(name="Energy left", y=names, x=[r["Energy after (J)"] for r in erows_sorted], orientation="h",
+                        marker_color=COLOR_LIME_ACCENT, text=[f"{r['Energy after (J)']:.1f} J left" for r in erows_sorted],
+                        textposition="inside", insidetextanchor="start", textfont=dict(color="#172923"))
+            fig.add_bar(name="Energy used", y=names, x=[r["Used (J)"] for r in erows_sorted], orientation="h",
+                        marker_color=COLOR_WARM_SAND, text=[f"{r['Used (J)']:.1f} J used" for r in erows_sorted],
+                        textposition="outside", textfont=dict(color=COLOR_OFF_WHITE))
+            max_init = max(r["Energy before (J)"] for r in erows_sorted)
+            fig.update_layout(barmode="stack", title="Battery of each sensor after the run (full bar = battery at the start)",
+                              height=110 + 42 * len(erows_sorted), xaxis=dict(title="Energy (J)", range=[0, max_init * 1.25]),
+                              **{**PLOT_LAYOUT, "margin": dict(l=130, r=20, t=70, b=50)})
             st.plotly_chart(fig, use_container_width=True, theme=None, key=f"{key}_ebar")
-            st.caption("A failed node stops using energy when it dies. Relays on the active route use the most energy.")
+            st.caption(
+                "How to read it: each bar is one sensor's battery. Green = energy still left, orange = energy used in this run. "
+                "Sending costs the most (2 W), but listening also costs energy (0.75 W), so a sensor uses energy even when it only "
+                "hears packets meant for others. A failed sensor stops using energy when it dies, so its orange part is small."
+            )
         else:
             st.info("No energy report found in this run's log.")
 
@@ -191,15 +239,31 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
     with tab_dec:
         sels = record.get("selections", [])
         if sels:
-            st.caption(
-                "How each next hop was chosen:  **total score = 0.6 × rule score + 0.4 × learned Q score**. "
-                "'Explored' = the agent tried a random neighbour (10% of the time, only while learning)."
+            explain_box(
+                "<strong>How each next hop is chosen</strong> (each sensor scores every neighbour it can hear; the highest total wins):<br>"
+                "&nbsp;&nbsp;<code>Total score = 0.6 × Rule score + 0.4 × Q-part</code><br>"
+                "&nbsp;&nbsp;<code>Q-part = (tanh(Q ÷ 30) + 1) ÷ 2</code> &nbsp;— turns the learned Q into a number from 0 to 1: "
+                "Q = 0 → 0.5 (no experience yet), Q = +30 → 0.88 (good), Q = −20 → 0.21 (bad).<br>"
+                "&nbsp;&nbsp;If the next hop is the <b>sink itself</b>, Q-part = <b>1.0</b> (delivering straight to the sink is always best).<br>"
+                "&nbsp;&nbsp;Rule score = 25% progress to sink + 25% battery + 25% link quality + 10% distance + 15% direction.<br>"
+                "Example: Rule 0.836, Q 0 → 0.6 × 0.836 + 0.4 × 0.5 = <b>0.702</b>. "
+                "'Explored' = a random try (10% of decisions, only while learning), so it may not be the highest score."
             )
+            sink_id = next((n["id"] for n in record["topology"]["nodes"] if n.get("role") == "sink"), None)
+
+            def _qpart(s):
+                if s["selected"] == sink_id:
+                    return 1.0
+                if s.get("q") is None:
+                    return None
+                return round((math.tanh(s["q"] / 30.0) + 1.0) / 2.0, 3)
+
             st.dataframe(pd.DataFrame([{
                 "Time (s)": round(s["time"], 2), "Node": s["node"], "Packet": s["packet"],
                 "Chosen next hop": s["selected"],
                 "Rule score": None if s.get("heuristic") is None else round(s["heuristic"], 3),
                 "Learned Q": None if s.get("q") is None else round(s["q"], 2),
+                "Q-part (0–1)": _qpart(s),
                 "Total score": round(s["score"], 3),
                 "Why": "Explored (random try)" if s.get("explored") else ("Recovery after failure" if s["mode"] == "RECOVERY" else "Best score"),
             } for s in sels]), use_container_width=True, hide_index=True, height=360)

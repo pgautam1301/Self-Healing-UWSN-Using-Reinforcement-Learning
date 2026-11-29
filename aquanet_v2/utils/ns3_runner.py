@@ -629,6 +629,9 @@ def _prepare_simulation_run(
     exported_sink_id = cfg.get("sink_node_id")
     exported_failures: Dict[str, Any] = {}
 
+    # Same safeguard here: a graph object from before a code reload is a different class, so convert it.
+    if not isinstance(topology, (NetworkGraph, str)) and hasattr(topology, "to_dict") and hasattr(topology, "nodes"):
+        topology = NetworkGraph.from_dict(topology.to_dict())
     if isinstance(topology, NetworkGraph):
         export_ok, export_msg, _, warnings = export_graph_to_ns3_json(
             topology,

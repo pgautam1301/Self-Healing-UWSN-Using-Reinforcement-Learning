@@ -45,7 +45,7 @@ The C++ code is in `src/aqua-sim-ng/model/aqua-sim-routing-vbf.cc` (search for `
 2. **Build Network** – drag nodes, set energy/range, and choose which node fails and when (Fault Injection).
 3. **Simulation** – runs the real NS-3 simulation. Shows the packet replay with the **live Q-table of every node**, then **before vs after** tables: Q-values, energy per node, route before/after the failure, PDR, recovery time, timeouts. You can start from the trained or an untrained agent and choose whether the run should update the agent.
 4. **Training** – runs several episodes in a row (each starts from what the previous one learned). Shows learning curves (PDR / timeouts per episode, Q-values per episode) and an **untrained vs trained** test with the same failure and seed.
-5. **History** – every simulation, training episode and test, with replay and before/after tables.
+5. **Compare** – runs our RL routing against Rules only, DBR and EEDBR on the same network and failure, with a race graph, bars and a "Why Q-learning" table. (A History tab is kept in the code for a later version.)
 
 Saved data: `run_history/index.json` (list of runs) and each run's folder in `results_p10_recovery/dashboard_runs/` (`simulation.log`, `agent_before.txt`, `agent_after.txt`, `aquanet_run.json`).
 The older views (`views/simulation.py`, `views/tested_results.py`) are kept in the code but no longer in the menu.

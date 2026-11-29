@@ -140,6 +140,25 @@ def get_custom_css() -> str:
         outline-offset: 2px !important;
     }}
     
+    /* Only the top menu is pushed to the right; other radio groups start at the left */
+    div[data-testid="stRadio"] > div[data-testid="stRadioGroup"] {{
+        justify-content: flex-start;
+        flex-wrap: wrap;
+    }}
+    .st-key-top_nav_radio div[data-testid="stRadio"] > div[data-testid="stRadioGroup"] {{
+        justify-content: flex-end;
+    }}
+
+    /* The question above a radio group ("Start the agent from") is plain text, not a pill */
+    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"],
+    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"]:hover {{
+        background-color: transparent !important;
+        border: none !important;
+        padding: 0 0 0.25rem 0 !important;
+        color: {COLOR_OFF_WHITE} !important;
+        cursor: default !important;
+    }}
+
     /* Selected Radio item (Streamlit creates div span or radio input) */
     div[data-testid="stRadio"] label[data-checked="true"],
     div[data-testid="stRadio"] div[aria-checked="true"] {{
@@ -199,11 +218,14 @@ def get_custom_css() -> str:
         color: {COLOR_OFF_WHITE} !important;
     }}
     button[data-baseweb="tab"] p {{
-        color: {COLOR_MUTED_TEXT} !important;
+        color: {COLOR_OFF_WHITE} !important;
+        opacity: 0.85;
+        font-size: 0.95rem !important;
     }}
     button[data-baseweb="tab"][aria-selected="true"] p {{
         color: {COLOR_LIME} !important;
         font-weight: 700 !important;
+        opacity: 1;
     }}
 
     /* Metric Indicators */

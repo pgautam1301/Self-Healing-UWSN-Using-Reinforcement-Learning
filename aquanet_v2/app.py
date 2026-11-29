@@ -83,7 +83,7 @@ def main():
         st.session_state.network_graph = _load_last_network() or get_template_topology("6-Node Verified Self-Healing")
 
     # 3. Top Branding & Navigation Bar
-    nav_options = ["Overview", "Build Network", "Simulation", "Training", "History", "Compare"]
+    nav_options = ["Overview", "Build Network", "Simulation", "Training", "Compare"]  # History: kept in code, added back later
     current_index = nav_options.index(st.session_state.active_nav) if st.session_state.active_nav in nav_options else 0
 
     col_brand, col_nav = st.columns([1.2, 2.8])

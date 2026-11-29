@@ -269,7 +269,8 @@ def render_build_network_view():
                 <span style="color: {COLOR_MUTED_GREEN}; font-weight: 600;">● Acoustic Sensor / Relay</span>
                 <span style="color: {COLOR_WARM_SAND}; font-weight: 600;">● Surface Sink / Gateway</span>
                 <span style="color: {COLOR_FAILURE_RED}; font-weight: 600;">● Failed Node (Scheduled)</span>
-                <span style="color: {COLOR_MUTED_TEXT};">| Click any node or link to inspect and modify below</span>
+                <span style="color: {COLOR_FAILURE_RED}; font-weight: 600;">··· Too far (not in range, never used)</span>
+                <span style="color: {COLOR_MUTED_TEXT};">| Links are drawn automatically between every pair of sensors within acoustic range, because underwater sound reaches all of them</span>
             </div>
             """,
             unsafe_allow_html=True
@@ -277,7 +278,7 @@ def render_build_network_view():
 
     with col_inspector:
         # Inspector Tabs
-        tab_node, tab_link, tab_fault = st.tabs(["Node Editor", "Link Editor", "Fault Injection"])
+        tab_node, tab_link, tab_fault = st.tabs(["Node Editor", "Links", "Fault Injection"])
 
         # TAB 1: NODE EDITOR
         with tab_node:
@@ -347,108 +348,44 @@ def render_build_network_view():
                     st.warning(f"Deleted Node {selected_id}")
                     st.rerun()
 
-        # TAB 2: LINK EDITOR
+        # TAB 2: LINKS (read-only) - links follow acoustic range automatically
         with tab_link:
-            st.markdown(f"<div style='font-size:0.85rem; color:{COLOR_MUTED_TEXT}; margin-bottom:8px;'>Connect or configure acoustic links between sensors:</div>", unsafe_allow_html=True)
-            
-            # Connect new link tool
-            with st.expander("Connect New Link", expanded=True):
-                node_keys = sorted(list(graph.nodes.keys()))
-                if len(node_keys) < 2:
-                    st.info("Add at least two nodes on the canvas to connect them.")
-                else:
-                    with st.form(key="form_connect_link"):
-                        col_u, col_v = st.columns(2)
-                        curr_sel = st.session_state.selected_node_id
-                        u_idx = node_keys.index(curr_sel) if curr_sel in node_keys else 0
-                        v_idx = 0 if u_idx == len(node_keys) - 1 else u_idx + 1
-
-                        if st.session_state.get("link_add_u") not in node_keys:
-                            st.session_state.pop("link_add_u", None)
-                        if st.session_state.get("link_add_v") not in node_keys or st.session_state.get("link_add_v") == st.session_state.get("link_add_u"):
-                            st.session_state.pop("link_add_v", None)
-
-                        with col_u:
-                            add_u = st.selectbox(
-                                "Endpoint A",
-                                node_keys,
-                                index=u_idx,
-                                key="link_add_u",
-                                format_func=lambda nid: f"Node {nid} ({graph.nodes[nid].role.capitalize()})"
-                            )
-                        with col_v:
-                            add_v = st.selectbox(
-                                "Endpoint B",
-                                node_keys,
-                                index=v_idx,
-                                key="link_add_v",
-                                format_func=lambda nid: f"Node {nid} ({graph.nodes[nid].role.capitalize()})"
-                            )
-
-                        submitted_c = st.form_submit_button("Create Link (Enter ↵)", use_container_width=True)
-                        if submitted_c:
-                            if add_u == add_v:
-                                st.error("Cannot connect a node to itself.")
-                            else:
-                                lid = f"{min(add_u, add_v)}-{max(add_u, add_v)}"
-                                if lid in graph.links:
-                                    st.warning(f"Link {lid} already exists between Node {add_u} and Node {add_v} (duplicate prevented).")
-                                else:
-                                    n1 = graph.nodes[add_u]
-                                    n2 = graph.nodes[add_v]
-                                    dist = n1.distance_to(n2)
-                                    eff_range = max(n1.tx_range, n2.tx_range)
-                                    link = graph.add_link(add_u, add_v)
-                                    if link:
-                                        if dist > eff_range:
-                                            st.warning(f"Connected Node {add_u} ↔ Node {add_v} ({dist:.1f}m), but distance exceeds nominal acoustic range ({eff_range:.1f}m).")
-                                        else:
-                                            st.success(f"Connected Node {add_u} ↔ Node {add_v} ({dist:.1f}m).")
-                                        st.rerun()
-                                    else:
-                                        st.warning("Could not establish link.")
-
-            # Inspect existing link
+            st.markdown(
+                f"<div style='font-size:0.85rem; color:{COLOR_MUTED_TEXT}; margin-bottom:8px;'>"
+                "Links are not drawn by hand. Underwater sound reaches every sensor in range, so two sensors are "
+                "linked when their distance is within <b>both</b> acoustic ranges (data one way, reply back). "
+                "To change links, move a sensor or change its range in the Node Editor.</div>",
+                unsafe_allow_html=True
+            )
+            graph.sync_links_with_range()
             if not graph.links:
-                st.info("No links currently exist. Create one above.")
+                st.info("No sensors are within range of each other yet. Move them closer or increase their range.")
             else:
-                link_ids = sorted(list(graph.links.keys()))
-                selected_lid = st.selectbox(
-                    "Inspect Existing Link",
-                    link_ids,
-                    key="link_inspect_selector",
-                    format_func=lambda lid: f"Link {lid} ({graph.links[lid].distance:.1f}m)"
+                import pandas as pd
+                rows = []
+                for lid in sorted(graph.links, key=lambda k: (graph.links[k].status == "Too far", graph.links[k].distance)):
+                    l = graph.links[lid]
+                    n1, n2 = graph.nodes.get(l.source_id), graph.nodes.get(l.target_id)
+                    reach = min(n1.tx_range, n2.tx_range) if (n1 and n2) else 0.0
+                    rows.append({
+                        "Link": f"{l.source_id} ↔ {l.target_id}",
+                        "Distance (m)": round(l.distance, 1),
+                        "Range limit (m)": round(reach, 1),
+                        "Status": "Too far (not used)" if l.status == "Too far" else "In range",
+                        "Sound delay (ms)": round(l.distance / 1500.0 * 1000, 1),
+                    })
+                df = pd.DataFrame(rows)
+                st.dataframe(
+                    df.style.map(lambda v: f"color: {COLOR_FAILURE_RED}" if str(v).startswith("Too far") else f"color: {COLOR_LIME_ACCENT}",
+                                 subset=["Status"]).format(
+                        {"Distance (m)": "{:.0f}", "Range limit (m)": "{:.0f}", "Sound delay (ms)": "{:.0f}"}),
+                    use_container_width=True, hide_index=True,
                 )
-                target_link = graph.links[selected_lid]
-
-                st.markdown(
-                    f"""
-                    <div style="background-color: {COLOR_DARK_MOSS}; padding: 10px; border-radius: 6px; margin-bottom: 10px; font-size: 0.85rem;">
-                        <strong>Endpoints:</strong> Node {target_link.source_id} &lt;--&gt; Node {target_link.target_id}<br>
-                        <strong>Physical Distance:</strong> {target_link.distance:.1f} meters<br>
-                        <strong>Estimated Propagation Delay:</strong> {(target_link.distance / 1500.0 * 1000):.1f} ms
-                    </div>
-                    """,
-                    unsafe_allow_html=True
+                n_far = sum(1 for r in rows if r["Status"].startswith("Too far"))
+                st.caption(
+                    f"{len(rows) - n_far} links in range" + (f", {n_far} too far (shown red dotted on the canvas)." if n_far else ".")
+                    + " Sound delay = distance ÷ 1500 m/s."
                 )
-
-                with st.form(key=f"form_edit_link_{selected_lid}"):
-                    new_quality = st.slider("Link Quality (0.0 to 1.0)", 0.1, 1.0, float(target_link.quality), step=0.05, key=f"lq_input_{selected_lid}")
-                    link_status_opts = ["Active", "Weak", "Disabled"]
-                    ls_idx = link_status_opts.index(target_link.status) if target_link.status in link_status_opts else 0
-                    new_l_status = st.selectbox("Link State", link_status_opts, index=ls_idx, key=f"ls_input_{selected_lid}")
-
-                    submitted_l = st.form_submit_button("Apply Link Changes (Enter ↵)", use_container_width=True)
-                    if submitted_l:
-                        target_link.quality = new_quality
-                        target_link.status = new_l_status
-                        st.success(f"Updated Link {selected_lid}")
-                        st.rerun()
-
-                if st.button("Sever Link", key=f"btn_sever_link_{selected_lid}", use_container_width=True):
-                    graph.remove_link(target_link.source_id, target_link.target_id)
-                    st.warning(f"Severed Link {selected_lid}")
-                    st.rerun()
 
         # TAB 3: FAULT INJECTION CONFIGURATION
         with tab_fault:
@@ -507,7 +444,7 @@ def render_build_network_view():
 
             # Dynamic Path Prediction & Discovered Routes
             st.markdown("---")
-            st.markdown(f"<strong style='color:{COLOR_LIME_ACCENT}; font-size:0.85rem;'>ROUTING PREVIEW &amp; PATH DISCOVERY</strong>", unsafe_allow_html=True)
+            st.markdown(f"<strong style='color:{COLOR_LIME_ACCENT}; font-size:0.85rem;'>ROUTING PREVIEW (estimate, not the simulation)</strong>", unsafe_allow_html=True)
             r_info = graph.compute_simulation_routing()
             p_path = r_info.get("primary_path", [])
             rec_path = r_info.get("recovery_path", [])
@@ -524,11 +461,12 @@ def render_build_network_view():
             st.markdown(
                 f"""
                 <div style="background-color:{COLOR_DEEP_FOREST}; border:1px solid #3B5A4B; padding:10px; border-radius:6px; font-size:0.82rem; margin-top:6px;">
-                    <div><span style="color:{COLOR_LIME_ACCENT}; font-weight:600;">Shortest Normal Path:</span> <code>{p_str}</code></div>
-                    <div style="margin-top:4px;"><span style="color:{COLOR_WARM_SAND}; font-weight:600;">Self-Healing Detour:</span> <code>{rec_str}</code></div>
+                    <div><span style="color:{COLOR_LIME_ACCENT}; font-weight:600;">Expected normal path:</span> <code>{p_str}</code></div>
+                    <div style="margin-top:4px;"><span style="color:{COLOR_WARM_SAND}; font-weight:600;">Expected detour if the sensor fails:</span> <code>{rec_str}</code></div>
+                    <div style="margin-top:4px; font-size:0.75rem; color:{COLOR_MUTED_TEXT};">Estimate only: cheapest path without the failed sensor (short, good links). In the simulation each sensor picks its own next hop with rules + Q-learning, which forms the real detour.</div>
                     <div style="margin-top:4px;"><span style="color:{COLOR_MUTED_TEXT}; font-weight:600;">Discovered End-to-End Paths:</span> <strong>{len(disc_paths)}</strong> loop-free route(s)</div>
                     <div style="margin-top:6px; font-size:0.75rem; color:{COLOR_MUTED_TEXT};">
-                        Recovery active: {'Yes (alternate route available)' if r_info.get('has_recovery') else 'No detour needed / no alternative'}
+                        Backup path exists: {'Yes' if r_info.get('has_recovery') else 'No (add a backup sensor, or no failure is set)'}
                     </div>
                 </div>
                 """,

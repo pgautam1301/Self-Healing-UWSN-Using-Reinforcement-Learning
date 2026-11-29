@@ -531,15 +531,15 @@ def render_sim_player_html(
 
             <div class="hud-group">
                 <div class="hud-item">
-                    <span class="hud-label">Source TX</span>
+                    <span class="hud-label">Packets sent</span>
                     <span class="hud-val" id="txCount">0</span>
                 </div>
                 <div class="hud-item">
-                    <span class="hud-label">Sink RX</span>
+                    <span class="hud-label">Packets received</span>
                     <span class="hud-val" id="rxCount">0</span>
                 </div>
                 <div class="hud-item">
-                    <span class="hud-label">PDR</span>
+                    <span class="hud-label">Delivered %</span>
                     <span class="hud-val" id="pdrReadout">100%</span>
                 </div>
                 <button class="ctrl-btn" id="btnToggleDrawer" style="padding:4px 8px; font-size:10px;">
@@ -689,14 +689,14 @@ def render_sim_player_html(
             let badgeClass = "eb-tx";
             let shortType = ev.event_type;
             if (ev.event_type === "SINK_RX") {{ badgeClass = "eb-rx"; shortType = "DELIVERY"; }}
-            else if (ev.event_type === "SOURCE_TX") {{ badgeClass = "eb-tx"; shortType = "SRC TX"; }}
+            else if (ev.event_type === "SOURCE_TX") {{ badgeClass = "eb-tx"; shortType = "SENT"; }}
             else if (ev.event_type === "FAULT_INJECT") {{ badgeClass = "eb-fail"; shortType = "FAULT"; }}
             else if (ev.event_type === "FAULT_DETECT") {{ badgeClass = "eb-fail"; shortType = "DETECT"; }}
             else if (ev.event_type === "SELF_HEAL_REROUTE") {{ badgeClass = "eb-detour"; shortType = "DETOUR"; }}
             else if (ev.event_type === "ACK_TIMEOUT") {{ badgeClass = "eb-fail"; shortType = "TIMEOUT"; }}
             else if (ev.event_type === "ACK_RECV") {{ badgeClass = "eb-ack"; shortType = "ACK"; }}
             else if (ev.event_type === "CANDIDATE_SELECT") {{ badgeClass = "eb-ack"; shortType = "DECISION"; }}
-            else if (ev.event_type === "RL_UPDATE") {{ badgeClass = "eb-detour"; shortType = "RL UPD"; }}
+            else if (ev.event_type === "RL_UPDATE") {{ badgeClass = "eb-detour"; shortType = "LEARN"; }}
 
             div.innerHTML = `
                 <div>
@@ -743,7 +743,8 @@ def render_sim_player_html(
             const isRerouteLink = activeReroutes.some(r =>
                 (r.node_id === link.source_id && r.next_hop === link.target_id) ||
                 (r.node_id === link.target_id && r.next_hop === link.source_id)
-            ) || (routing && routing.recovery_path && routing.recovery_path.length >= 2 && isLinkInPath(link, routing.recovery_path));
+            ) || (activeFaultNodes.size > 0 && routing && routing.recovery_path && routing.recovery_path.length >= 2
+                  && isLinkInPath(link, routing.recovery_path));  // detour only after the failure has happened
 
             if (isBroken) {{
                 cls += " broken-link";
