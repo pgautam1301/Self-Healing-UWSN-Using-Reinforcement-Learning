@@ -267,7 +267,8 @@ def get_custom_css() -> str:
     }}
     
     /* Standard Buttons */
-    div.stButton > button {{
+    div.stButton button,
+    div[data-testid="stFormSubmitButton"] button {{
         background-color: {COLOR_PANEL} !important;
         color: {COLOR_OFF_WHITE} !important;
         border: 1px solid {COLOR_BORDER} !important;
@@ -279,13 +280,15 @@ def get_custom_css() -> str:
         outline: none !important;
     }}
     
-    div.stButton > button:hover {{
+    div.stButton button:hover,
+    div[data-testid="stFormSubmitButton"] button:hover {{
         background-color: {COLOR_HOVER} !important;
         border-color: {COLOR_LIME} !important;
         color: {COLOR_LIME} !important;
     }}
     
-    div.stButton > button:focus-visible {{
+    div.stButton button:focus-visible,
+    div[data-testid="stFormSubmitButton"] button:focus-visible {{
         background-color: {COLOR_PANEL} !important;
         color: {COLOR_LIME} !important;
         border-color: {COLOR_LIME} !important;
@@ -294,14 +297,15 @@ def get_custom_css() -> str:
         box-shadow: 0 0 10px rgba(197, 216, 109, 0.4) !important;
     }}
 
-    div.stButton > button:active {{
+    div.stButton button:active,
+    div[data-testid="stFormSubmitButton"] button:active {{
         background-color: {COLOR_LIME} !important;
         color: {COLOR_BG} !important;
         border-color: {COLOR_LIME} !important;
     }}
     
     /* Primary Action Buttons */
-    div.stButton > button[kind="primary"],
+    div.stButton button[kind="primary"],
     .st-emotion-cache-19rx701 {{
         background-color: {COLOR_LIME} !important;
         color: {COLOR_BG} !important;
@@ -309,13 +313,13 @@ def get_custom_css() -> str:
         font-weight: 700 !important;
     }}
     
-    div.stButton > button[kind="primary"]:hover {{
+    div.stButton button[kind="primary"]:hover {{
         background-color: #B5C85D !important;
         color: {COLOR_BG} !important;
         box-shadow: 0 4px 12px rgba(197, 216, 109, 0.35) !important;
     }}
 
-    div.stButton > button[kind="primary"]:focus-visible {{
+    div.stButton button[kind="primary"]:focus-visible {{
         outline: 2px solid {COLOR_OFF_WHITE} !important;
         outline-offset: 2px !important;
     }}

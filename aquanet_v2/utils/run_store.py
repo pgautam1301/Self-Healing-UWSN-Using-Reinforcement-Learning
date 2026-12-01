@@ -79,7 +79,13 @@ def failure_summary(graph: NetworkGraph) -> str:
     fc = graph.failure_config
     if not fc.failed_nodes:
         return "No failure"
-    return ", ".join(f"Node {n}" for n in fc.failed_nodes) + f" fails at {fc.failure_time:.0f}s"
+    times = {n: (graph.nodes[n].failure_time if n in graph.nodes and graph.nodes[n].failure_time else fc.failure_time)
+             for n in fc.failed_nodes}
+    if len(set(times.values())) > 1:      # sensors failing one after another
+        order = sorted(fc.failed_nodes, key=lambda n: times[n])
+        return ", ".join(f"Node {n} at {times[n]:.0f}s" for n in order)
+    verb = "fails" if len(fc.failed_nodes) == 1 else "fail"
+    return ", ".join(f"Node {n}" for n in fc.failed_nodes) + f" {verb} at {fc.failure_time:.0f}s"
 
 
 def run_with_agent(

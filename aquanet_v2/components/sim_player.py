@@ -618,6 +618,24 @@ def render_sim_player_html(
 
     // DOM Elements
     const simSvg = document.getElementById("simSvg");
+    // Fit the whole network into the drawing area: the view box is the nodes' bounding box (+ room for labels),
+    // never smaller than a normal canvas, so small networks are not blown up and big ones are not cut off.
+    (function fitNetworkToView() {{
+        const ns = (graph && graph.nodes) || [];
+        if (!ns.length) return;
+        const pad = 45;
+        let minX = Math.min(...ns.map(n => n.x)) - pad, maxX = Math.max(...ns.map(n => n.x)) + pad;
+        let minY = Math.min(...ns.map(n => n.y)) - pad, maxY = Math.max(...ns.map(n => n.y)) + pad + 15;
+        const minW = 760, minH = 380;
+        if (maxX - minX < minW) {{ const c = (minX + maxX) / 2; minX = c - minW / 2; maxX = c + minW / 2; }}
+        if (maxY - minY < minH) {{ const c = (minY + maxY) / 2; minY = c - minH / 2; maxY = c + minH / 2; }}
+        // the HUD bar (sim time, packets) floats over the top of the drawing: keep that strip free of nodes
+        const svgPx = Math.max(200, simSvg.getBoundingClientRect().height || 430);
+        const hudPx = 70;
+        minY -= (maxY - minY) * hudPx / Math.max(1, svgPx - hudPx);
+        simSvg.setAttribute("viewBox", `${{minX}} ${{minY}} ${{maxX - minX}} ${{maxY - minY}}`);
+        simSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    }})();
     const linksLayer = document.getElementById("simLinksLayer");
     const nodesLayer = document.getElementById("simNodesLayer");
     const packetsLayer = document.getElementById("simPacketsLayer");

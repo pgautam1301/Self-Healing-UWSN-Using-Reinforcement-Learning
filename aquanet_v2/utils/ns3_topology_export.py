@@ -276,10 +276,13 @@ def export_graph_to_ns3_dict(
 
         # Determine if this node is scheduled to fail
         fail_time = -1.0
+        own_time = (float(n.failure_time) if getattr(n, "failure_time", None) is not None
+                    and float(n.failure_time) > 0.0 else None)
         if n.id in failed_nodes_set:
-            fail_time = global_fail_time
-        elif hasattr(n, "failure_time") and n.failure_time is not None and float(n.failure_time) > 0.0:
-            fail_time = float(n.failure_time)
+            # a sensor can have its own failure time (sensors failing one after another)
+            fail_time = own_time if own_time is not None else global_fail_time
+        elif own_time is not None:
+            fail_time = own_time
         elif n.status == "Failed":
             fail_time = global_fail_time
 

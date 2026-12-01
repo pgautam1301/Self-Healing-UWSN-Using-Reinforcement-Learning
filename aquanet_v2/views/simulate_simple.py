@@ -13,6 +13,7 @@ from models.uwsn_graph import NetworkGraph, get_template_topology
 from theme import render_header, render_alert, set_active_section
 from utils.ns3_topology_export import validate_graph_for_ns3
 from utils.rl_learning import agent_info, network_changes
+from utils.network_identity import display_name
 from utils.run_store import run_with_agent, failure_summary
 from views.results_common import explain_box, render_replay, render_before_after
 
@@ -46,10 +47,8 @@ def render_simulate_view() -> None:
     agent = agent_info(graph.name)
     fail_txt = failure_summary(graph)
     c1, c2 = st.columns(2)
-    c1.metric("Network", f"{len(graph.nodes)} nodes")
+    c1.metric("Network", f"{display_name(graph.name, len(graph.nodes))} ({len(graph.nodes)} nodes)")
     c2.metric("Failure condition", fail_txt)
-    if not graph.failure_config.failed_nodes:
-        st.caption("Tip: set a node to fail in **Build Network → Fault Injection** to see self-healing.")
     if agent["exists"] and network_changes(graph):
         st.caption("⚠️ This network changed since the trained agent last learned on it. "
                    "You can retrain it from scratch in the **Training** tab.")
@@ -106,7 +105,6 @@ def render_simulate_view() -> None:
     if rec and rec.get("topology_name") == graph.name:
         st.markdown(f"### Live replay — {rec['run_id']}")
         render_replay(rec, key="sim_replay")
-        st.markdown("### Results — before vs after this simulation")
         render_before_after(rec, key="sim_ba")
     elif rec:
         st.caption("The last run used a different network. Run again to see results for this one.")

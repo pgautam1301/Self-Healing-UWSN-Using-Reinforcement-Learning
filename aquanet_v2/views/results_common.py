@@ -55,6 +55,7 @@ def render_replay(record: Dict[str, Any], key: str = "replay") -> None:
     n_cards = max(1, sum(1 for n in graph.nodes.values() if n.role != "sink"))
     nb_counts = [len(v) for v in (record.get("q_after") or {}).values()] or [1]
     q_h = 60 + ((n_cards + 6) // 7) * (34 + 19 * max(1, max(nb_counts)))
+    q_h = min(q_h, 520)   # big networks: the panel scrolls inside instead of leaving a tall empty area
     # Highlight the routes the packets REALLY took in this run (not the Build Network estimate):
     # normal route = most common path before the failure, detour = most common path after it.
     sink_id = next((n.id for n in graph.nodes.values() if n.role == "sink"), None)
@@ -111,22 +112,33 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
     if alt_r == init_r:
         alt_r = []
     fail_txt = record.get("failure_text", "No failure")
+    has_failure = bool(record.get("failed_nodes"))
+
+    def _box(label, value, color):
+        return (f"<div style='background:{COLOR_DARK_MOSS}; border-radius:8px; padding:10px 12px;'>"
+                f"<div style='color:{COLOR_MUTED_TEXT}; font-size:0.78rem;'>{label}</div>"
+                f"<div style='color:{color}; font-weight:700;'>{value}</div></div>")
+
+    if has_failure:
+        boxes = [
+            _box("Route the packets took before the failure", _route_str(init_r), COLOR_LIME_ACCENT),
+            _box("Failure", fail_txt, COLOR_FAILURE_RED),
+            _box("Route the packets took after the failure (self-healing)",
+                 _route_str(alt_r) if alt_r else ("the same route: the failed sensor was not on it" if init_r else "—"),
+                 COLOR_WARM_SAND),
+        ]
+    else:
+        boxes = [
+            _box("Route most packets took", _route_str(init_r), COLOR_LIME_ACCENT),
+            _box("Failure", "No failure set — nothing to heal", COLOR_OFF_WHITE),
+        ]
     st.markdown(
-        f"""
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin:8px 0 14px 0;">
-          <div style="background:{COLOR_DARK_MOSS}; border-radius:8px; padding:10px 12px;">
-            <div style="color:{COLOR_MUTED_TEXT}; font-size:0.78rem;">Route before failure</div>
-            <div style="color:{COLOR_LIME_ACCENT}; font-weight:700;">{_route_str(init_r)}</div></div>
-          <div style="background:{COLOR_DARK_MOSS}; border-radius:8px; padding:10px 12px;">
-            <div style="color:{COLOR_MUTED_TEXT}; font-size:0.78rem;">Failure</div>
-            <div style="color:{COLOR_FAILURE_RED if record.get('failed_nodes') else COLOR_OFF_WHITE}; font-weight:700;">{fail_txt}</div></div>
-          <div style="background:{COLOR_DARK_MOSS}; border-radius:8px; padding:10px 12px;">
-            <div style="color:{COLOR_MUTED_TEXT}; font-size:0.78rem;">New route after self-healing</div>
-            <div style="color:{COLOR_WARM_SAND}; font-weight:700;">{_route_str(alt_r) if alt_r else ('same route (no reroute needed)' if init_r else '—')}</div></div>
-        </div>
-        """,
+        f"<div style='display:grid; grid-template-columns:repeat({len(boxes)},1fr); gap:10px; margin:8px 0 4px 0;'>"
+        + "".join(boxes) + "</div>",
         unsafe_allow_html=True,
     )
+    st.caption("Measured from this run: the path most packets actually travelled, hop by hop. It is not a prediction "
+               "— each sensor chose its own next hop during the simulation.")
 
     # --- Main picture: what the agent learned in this run ---
     before = q_dict(record.get("q_before"))
@@ -135,25 +147,33 @@ def render_before_after(record: Dict[str, Any], key: str = "ba") -> None:
     st.markdown("#### What the agent learned in this run")
     if not record.get("learn", True):
         st.caption("Learning was **off** for this run (test), so the Q-values did not change.")
-    if rows:
-        labels = [f"{r['Node']}→{r['Next hop']}" for r in rows]
+    changed = [r for r in rows if abs(r["Q after"] - r["Q before"]) > 0.005]
+    if rows and not changed:
+        st.info("No Q-value changed in this run.")
+    if changed:
+        labels = [f"{r['Node']}→{r['Next hop']}" for r in changed]
+        show_vals = len(changed) <= 30          # value labels only while they stay readable
         fig = go.Figure()
-        before_vals = [r["Q before"] for r in rows]
+        before_vals = [r["Q before"] for r in changed]
         fig.add_bar(name="Q before", x=labels, y=before_vals, marker_color=COLOR_WARM_SAND,
-                    text=[f"{v:.1f}" for v in before_vals], textposition="outside")
-        fig.add_bar(name="Q after", x=labels, y=[r["Q after"] for r in rows], marker_color=COLOR_LIME_ACCENT,
-                    text=[f"{r['Q after']:.1f}" for r in rows], textposition="outside")
-        fig.update_layout(barmode="group", title="Q(node → next hop) before and after this run (higher = better next hop)",
+                    text=[f"{v:.1f}" for v in before_vals] if show_vals else None, textposition="outside")
+        fig.add_bar(name="Q after", x=labels, y=[r["Q after"] for r in changed], marker_color=COLOR_LIME_ACCENT,
+                    text=[f"{r['Q after']:.1f}" for r in changed] if show_vals else None, textposition="outside")
+        fig.update_layout(barmode="group",
+                          title=f"Links whose Q-value changed in this run ({len(changed)} of {len(rows)}) — higher = better next hop",
                           height=360, **PLOT_LAYOUT)
         st.plotly_chart(fig, use_container_width=True, theme=None, key=f"{key}_qbar")
         failed = set(record.get("failed_nodes") or [])
-        dropped = [f"{r['Node']}→{r['Next hop']}" for r in rows if r["Next hop"] in failed and r["Change"] < -0.5]
+        dropped = [f"{r['Node']}→{r['Next hop']}" for r in changed if r["Next hop"] in failed and r["Change"] < -0.5]
         text = "Started untrained, so every \"before\" value is 0. " if not before else "Started from the trained agent. "
         if dropped:
             text += f"The links to the failed sensor ({', '.join(dropped)}) went down: the agent learned to avoid it. "
-        text += "Green bar higher than orange = the agent learned that next hop is good."
+        text += "Green bar higher than orange = the agent learned that next hop is good. "
+        if len(changed) < len(rows):
+            text += (f"The other {len(rows) - len(changed)} links did not change (never tried, or learning was off); "
+                     "they are in the Q-value table under Show details.")
         st.caption(text)
-    else:
+    if not rows:
         st.info("No Q-values were recorded for this run.")
 
     details = st.expander("Show details (tables, energy, every learning step, every routing decision)", expanded=False)

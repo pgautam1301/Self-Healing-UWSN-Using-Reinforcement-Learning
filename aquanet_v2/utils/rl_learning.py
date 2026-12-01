@@ -309,7 +309,11 @@ def network_signature(graph) -> Dict[str, List]:
     g.sync_links_with_range()
     links = sorted({"-".join(str(x) for x in sorted((l.source_id, l.target_id)))
                     for l in g.links.values() if l.status != "Too far"})
-    return {"nodes": sorted(int(n) for n in g.nodes), "links": links}
+    # layout = each node's place and range: lets the app recognise this network again later (+-5 m)
+    layout = [{"id": int(n.id), "role": n.role, "name": n.name, "x": round(float(n.x), 2), "y": round(float(n.y), 2),
+               "depth": round(float(n.depth), 2), "range": round(float(n.tx_range), 2), "energy": float(n.energy)}
+              for n in sorted(g.nodes.values(), key=lambda n: n.id)]
+    return {"nodes": sorted(int(n) for n in g.nodes), "links": links, "layout": layout}
 
 
 def network_changes(graph) -> Optional[Dict[str, List]]:
@@ -346,6 +350,7 @@ def bump_agent_meta(topology_name: str, runs_added: int, when: str, signature: O
             pass
     meta["runs_trained"] = int(meta.get("runs_trained", 0)) + runs_added
     meta["last_updated"] = when
+    meta["network_name"] = topology_name
     if signature is not None:
         meta["signature"] = signature
     with open(p, "w", encoding="utf-8") as f:

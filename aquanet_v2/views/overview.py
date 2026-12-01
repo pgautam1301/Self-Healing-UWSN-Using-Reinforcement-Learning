@@ -302,7 +302,7 @@ def render_overview_view():
             <li><b>Build Network</b> &mdash; place sensors and choose which sensor breaks, and when.</li>
             <li><b>Simulation</b> &mdash; run it, watch packets move and each sensor's Q-values change, then compare before vs after.</li>
             <li><b>Training</b> &mdash; run many simulations so the network learns, then compare an untrained vs a trained network.</li>
-            <li><b>Compare</b> &mdash; run our agent and other methods (DBR, EEDBR, rules only) on the same failure and compare graphs.</li>
+            <li><b>Compare</b> &mdash; run our agent and other methods (DBR, EEDBR, rules only) on the same failure and see which delivers the most packets.</li>
         </ol>
     </div>
     """, unsafe_allow_html=True)

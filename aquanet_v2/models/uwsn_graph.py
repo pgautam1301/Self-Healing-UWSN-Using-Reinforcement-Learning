@@ -691,3 +691,82 @@ def get_template_topology(template_name: str) -> NetworkGraph:
         pass
 
     return g
+
+
+def _generate_once(n_sensors: int, layout: str, tx_range: float, attempt: int, variant: int = 1) -> NetworkGraph:
+    """One try at building network number `variant` for these settings (see generate_network)."""
+    import math
+    import random as _random
+
+    n = max(2, int(n_sensors))
+    layout = "random" if str(layout).lower().startswith("rand") else "grid"
+    rng_m = float(tx_range)
+    variant = max(1, int(variant))
+    name = f"{n} sensors · {layout} · {int(round(rng_m))} m" + (f" · #{variant}" if variant > 1 else "")
+    g = NetworkGraph(name=name)
+    # Everything (sink included) stays inside x 60..760 and y 80..480, so it fits a normal laptop canvas.
+    x_left, x_sink, y_top, y_bot = 60.0, 760.0, 80.0, 480.0
+    gap = min(140.0, 0.6 * rng_m)                 # sink sits one comfortable hop right of the last sensors
+    x_span = x_sink - gap - x_left
+    pts = []                                      # (x, y, depth, is_last_column)
+    if layout == "grid":
+        rows = max(3, round(math.sqrt(n * 400.0 / max(1.0, x_span))))   # keeps the grid close to the area's shape
+        cols = math.ceil(n / rows)
+        step_x = min(x_span / max(1, cols - 1), 0.7 * rng_m)
+        step_y = min(400.0 / max(1, rows - 1), 0.7 * rng_m)
+        y0 = 280.0 - step_y * (rows - 1) / 2.0
+        d_step = min(72.0 / max(1, cols - 1), 0.3 * rng_m)    # depth change per column stays within reach
+        # network #1 is the neat grid; #2, #3, ... shift every sensor a little (a different, repeatable network)
+        jit = _random.Random(f"grid-{n}-{int(round(rng_m))}-v{variant}-{attempt}") if variant > 1 else None
+        for i in range(n):
+            r, c = i % rows, i // rows
+            x, y, d = x_left + c * step_x, y0 + r * step_y, 92.0 - c * d_step
+            if jit:
+                x += (jit.random() - 0.5) * 0.5 * step_x
+                y += (jit.random() - 0.5) * 0.5 * step_y
+                d += (jit.random() - 0.5) * 0.5 * d_step
+            pts.append((min(x_sink - gap, max(x_left, x)), min(y_bot, max(y_top, y)), max(5.0, min(95.0, d)),
+                        c == cols - 1))
+    else:
+        seed = f"{n}-{int(round(rng_m))}-{attempt}" if variant == 1 else f"{n}-{int(round(rng_m))}-v{variant}-{attempt}"
+        gen = _random.Random(seed)
+        width = min(x_span, 0.55 * rng_m * math.sqrt(n))
+        height = min(400.0, 0.4 * rng_m * math.sqrt(n))
+        for _ in range(n):
+            x = x_left + gen.random() * width
+            pts.append((x, 280.0 - height / 2 + gen.random() * height, 92.0 - (x - x_left) / max(1.0, width) * 72.0,
+                        False))
+    pts.sort(key=lambda p: (p[0], p[1]))
+    for i, (x, y, d, _last) in enumerate(pts):
+        role = "source" if i == 0 else "sensor"
+        nid = i + 1
+        g.add_node(Node(nid, name=("Source " if role == "source" else "Sensor ") + str(nid), role=role,
+                        x=round(x, 1), y=round(y, 1), depth=round(95.0 if role == "source" else d, 1),
+                        energy=100.0, tx_range=rng_m), auto_link=False)
+    # sink: one hop to the right of the last sensors, level with them, as near the surface as the range allows
+    right = max(p[0] for p in pts)
+    last = [p for p in pts if p[3]] or [p for p in pts if p[0] >= right - 1e-6] or pts[-1:]
+    sink_y = sum(p[1] for p in last) / len(last)
+    sink_depth = max(5.0, min(p[2] for p in last) - 0.4 * rng_m)
+    sink_id = 199 if n < 199 else n + 1          # 199 is the usual sink number unless a sensor already has it
+    g.add_node(Node(sink_id, name=f"Surface Sink {sink_id}", role="sink", x=round(min(x_sink, right + gap), 1),
+                    y=round(sink_y, 1), depth=round(sink_depth, 1), energy=100.0, tx_range=rng_m), auto_link=False)
+    g.sync_links_with_range()
+    return g
+
+
+def generate_network(n_sensors: int, layout: str = "grid", tx_range: float = 250.0, variant: int = 1) -> NetworkGraph:
+    """One source on the sea floor (left), one sink at the surface (right) and sensors in between.
+
+    `variant` numbers the networks for the same settings: #1 is the neat layout, #2, #3, ... are different
+    networks. Each number always gives exactly the same network (fixed seeds), so it can be rebuilt later and is
+    then recognised with its trained agent. A try that leaves no path from source to sink is replaced by the
+    next fixed seed. Name: "<n> sensors · <layout> · <range> m" (+ " · #<variant>" from #2 on).
+    """
+    g = None
+    for attempt in range(25):
+        g = _generate_once(n_sensors, layout, tx_range, attempt, variant)
+        src, snk = g.get_source_nodes(), g.get_sink_nodes()
+        if src and snk and g.find_path(src[0].id, snk[0].id):
+            break
+    return g
