@@ -33,6 +33,7 @@ from views.simulate_simple import render_simulate_view
 from views.training import render_training_view
 from views.history import render_history_view
 from views.compare import render_compare_view
+from views.records import render_records_view
 
 
 import json as _json
@@ -91,7 +92,7 @@ def main():
     st.session_state.network_identity = _info
 
     # 3. Top Branding & Navigation Bar
-    nav_options = ["Overview", "Build Network", "Simulation", "Training", "Compare"]  # History: kept in code, added back later
+    nav_options = ["Overview", "Build Network", "Simulation", "Training", "Compare", "Records"]  # History: kept in code, added back later
     current_index = nav_options.index(st.session_state.active_nav) if st.session_state.active_nav in nav_options else 0
 
     col_brand, col_nav = st.columns([1.2, 2.8])
@@ -144,6 +145,8 @@ def main():
         render_history_view()
     elif active_section == "Compare":
         render_compare_view()
+    elif active_section == "Records":
+        render_records_view()
     else:
         render_overview_view()
 
