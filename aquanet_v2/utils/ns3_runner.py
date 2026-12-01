@@ -29,8 +29,30 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Constants & Defaults
 # ---------------------------------------------------------------------------
-# Default compiled executable inside WSL
-DEFAULT_NS3_EXECUTABLE = "/home/gautam/ns3_p10_out/scratch/ns3.41-self-healing-verify-default"
+# Compiled NS-3 program inside WSL. Each computer has its own path, so it is read from (first found):
+#   1. the environment variable AQUANET_NS3_EXE
+#   2. the file aquanet_v2/ns3_path.txt (one line: the full WSL path; not stored in git)
+#   3. the path on the original development machine
+_FALLBACK_NS3_EXECUTABLE = "/home/gautam/ns3_p10_out/scratch/ns3.41-self-healing-verify-default"
+NS3_PATH_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ns3_path.txt")
+
+
+def _configured_ns3_executable() -> str:
+    env = os.environ.get("AQUANET_NS3_EXE", "").strip()
+    if env:
+        return env
+    try:
+        with open(NS3_PATH_FILE, "r", encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    return line
+    except OSError:
+        pass
+    return _FALLBACK_NS3_EXECUTABLE
+
+
+DEFAULT_NS3_EXECUTABLE = _configured_ns3_executable()
 
 # Path to the canonical results directory (relative to project root)
 _UTILS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -377,7 +399,9 @@ def check_ns3_binary_in_wsl(
                 detail = err_text or out_text or f"WSL exited with code {proc.returncode}"
                 return False, f"WSL error while checking executable '{executable_path}': {detail}"
 
-            return False, f"NS-3 executable not found or not executable inside WSL: '{executable_path}'."
+            return False, (f"NS-3 executable not found or not executable inside WSL: '{executable_path}'. "
+                           "Put the full WSL path of your build in aquanet_v2/ns3_path.txt "
+                           "(or set AQUANET_NS3_EXE) and restart the app.")
         except FileNotFoundError:
             return False, "WSL binary ('wsl.exe') not found in system PATH."
         except subprocess.TimeoutExpired:
