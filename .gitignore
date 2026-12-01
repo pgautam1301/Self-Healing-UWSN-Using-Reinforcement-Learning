@@ -41,3 +41,4 @@ aquanet_v2/trained_agent/
 aquanet_v2/training_runs/
 aquanet_v2/last_network.json
 aquanet_v2/saved_simulations/
+aquanet_v2/ns3_path.txt

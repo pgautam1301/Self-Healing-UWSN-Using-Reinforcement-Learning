@@ -24,7 +24,9 @@ from theme import (
     render_badge,
     set_active_section
 )
-from models.uwsn_graph import NetworkGraph, Node, Link, get_template_topology
+from models.uwsn_graph import NetworkGraph, Node, Link, get_template_topology, generate_network
+from utils.network_identity import demo_network
+from utils.run_store import failure_summary
 from components.network_canvas import render_network_canvas, render_network_canvas_html
 
 
@@ -118,7 +120,9 @@ def apply_canvas_event_to_graph(
         return False
 
     if action == "reset_canvas":
-        g_dict = event.get("graph")
+        # back to the network you last loaded or generated (Demo network / Empty canvas / Generate)
+        start = session_state.get("bn_start")
+        g_dict = start if isinstance(start, dict) else event.get("graph")
         if isinstance(g_dict, dict):
             session_state["network_graph"] = NetworkGraph.from_dict(g_dict)
             session_state["selected_node_id"] = None
@@ -132,15 +136,18 @@ def render_build_network_view():
     """Renders the comprehensive Build Network section."""
 
     render_header(
-        "Interactive Network Builder",
-        "Construct custom underwater acoustic topologies, configure sensor depth profiles, and schedule dynamic fault injection."
+        "Build Network",
+        "Place sensors, choose which one fails, then run the simulation."
     )
 
     # 1. Ensure Session State Initialization
     if "network_graph" not in st.session_state:
-        st.session_state.network_graph = get_template_topology("6-Node Verified Self-Healing")
+        st.session_state.network_graph = demo_network()
 
     graph: NetworkGraph = st.session_state.network_graph
+    if st.session_state.pop("qs_reset_form", False):
+        st.session_state.pop("multi_fail_nodes", None)
+        st.session_state.pop("slider_fail_time", None)
 
     if "selected_node_id" not in st.session_state:
         st.session_state.selected_node_id = None
@@ -156,91 +163,71 @@ def render_build_network_view():
             alert_type="error"
         )
 
-    # 2. Template Selection & Quick Action Bar
-    top_c1, top_c2, top_c3, top_c4, top_c5 = st.columns([2.0, 1.1, 1.1, 1.1, 1.0])
-    
-    with top_c1:
-        template_choice = st.selectbox(
-            "Topology Templates",
-            [
-                "6-Node Verified Self-Healing",
-                "12-Node Pipeline Grid",
-                "Multi-Cluster Detour",
-                "Empty Canvas"
-            ],
-            key="template_select",
-            label_visibility="collapsed"
-        )
-    with top_c2:
-        if st.button("Load Template", use_container_width=True, key="btn_load_template"):
-            st.session_state.network_graph = get_template_topology(template_choice)
-            st.session_state.selected_node_id = None
-            st.session_state.launch_error = None
-            st.rerun()
-    with top_c3:
-        if st.button("+ Sensor", use_container_width=True, key="btn_add_sensor_top"):
-            new_id = max(graph.nodes.keys(), default=0) + 1
-            if new_id == 199:
-                new_id = 200
-            idx = len(graph.nodes)
-            nx = 170.0 + (idx % 4) * 170.0
-            ny = 175.0 + ((idx // 4) % 3) * 120.0
-            ndepth = float(max(0, min(100, round(((ny - 30.0) / 500.0) * 100))))
-            new_node = Node(
-                node_id=new_id,
-                name=f"Sensor {new_id}",
-                role="sensor",
-                x=nx,
-                y=ny,
-                depth=ndepth,
-                energy=100.0,
-                tx_range=250.0
-            )
-            graph.add_node(new_node, auto_link=False)
-            st.session_state.selected_node_id = new_id
-            st.session_state.launch_error = None
-            st.rerun()
-    with top_c4:
-        if st.button("+ Sink", use_container_width=True, key="btn_add_sink_top"):
-            new_id = 199 if 199 not in graph.nodes else (max(graph.nodes.keys(), default=0) + 1)
-            new_node = Node(
-                node_id=new_id,
-                name=f"Surface Sink {new_id}",
-                role="sink",
-                x=740.0,
-                y=75.0,
-                depth=5.0,
-                energy=100.0,
-                tx_range=260.0
-            )
-            graph.add_node(new_node, auto_link=False)
-            st.session_state.selected_node_id = new_id
-            st.session_state.launch_error = None
-            st.rerun()
-    with top_c5:
-        if st.button("Reset Graph", use_container_width=True, key="btn_reset_graph_top"):
-            st.session_state.network_graph = get_template_topology("6-Node Verified Self-Healing")
-            st.session_state.selected_node_id = None
-            st.session_state.launch_error = None
-            st.rerun()
+    def _start_from(g: NetworkGraph) -> None:
+        """Load a network and remember it as the 'Reset' point."""
+        st.session_state.network_graph = g
+        st.session_state.bn_start = g.to_dict()
+        st.session_state.selected_node_id = None
+        st.session_state.launch_error = None
 
-    # 3. Network Readiness Validation Status
+    # 2. One start bar: demo network / empty canvas | or generate a network
+    with st.container(border=True):
+        c_start, c_gen = st.columns([1.15, 3])
+        with c_start:
+            st.caption("Start with (demo = the 7-node network of our results)")
+            b1, b2 = st.columns(2)
+            if b1.button("Demo network", use_container_width=True, key="btn_demo_network"):
+                _start_from(demo_network())
+                st.rerun()
+            if b2.button("Empty canvas", use_container_width=True, key="btn_empty_canvas"):
+                _start_from(NetworkGraph(name="Empty Canvas"))
+                st.rerun()
+        with c_gen:
+            # a form: all values are sent together with the click, so one click = one network
+            with st.form("generate_network_form", border=False):
+                st.caption("or generate a network: one source on the sea floor, one sink at the surface, sensors in "
+                           "between. Press again for a different one (#2, #3, …).")
+                g1, g2, g3, g4 = st.columns([1.0, 1.0, 1.0, 1.0])
+                gen_n = g1.number_input("Sensors", min_value=2, value=int(st.session_state.get("gen_n", 12)),
+                                        step=1, label_visibility="collapsed")
+                gen_layout = g2.selectbox("Layout", ["Grid", "Random"], label_visibility="collapsed",
+                                          index=0 if st.session_state.get("gen_layout_v", "Grid") == "Grid" else 1)
+                gen_range = g3.number_input("Range (m)", min_value=50, label_visibility="collapsed",
+                                            value=int(st.session_state.get("gen_range", 250)), step=10)
+                if g4.form_submit_button("Generate", use_container_width=True):
+                    st.session_state.gen_n, st.session_state.gen_range = int(gen_n), int(gen_range)
+                    st.session_state.gen_layout_v = gen_layout
+                    counter = st.session_state.setdefault("gen_counter", {})
+                    key = f"{int(gen_n)}|{gen_layout}|{int(gen_range)}"
+                    counter[key] = counter.get(key, 0) + 1
+                    _start_from(generate_network(int(gen_n), gen_layout.lower(), float(gen_range),
+                                                 variant=counter[key]))
+                    st.rerun()
+                st.caption("sensors · layout · range in metres")
+
+    # 3. One status line: which network, is it ready, what fails
+    ident = st.session_state.get("network_identity") or {}
     is_valid, validation_issues = graph.validate_topology()
     routing_info = graph.compute_simulation_routing()
-
-    if is_valid:
-        primary_hops = " -> ".join([f"Node {nid}" for nid in routing_info.get("primary_path", [])])
-        render_alert(
-            f"<strong>Topology Ready:</strong> Source and Sink connected via primary path: <code>{primary_hops}</code>. "
-            f"Total Nodes: <strong>{len(graph.nodes)}</strong> | Active Links: <strong>{len(graph.links)}</strong>",
-            alert_type="success"
-        )
+    if ident.get("status") == "matched":
+        ep = ident.get("episodes", 0)
+        who = (f"<strong>{ident.get('display')}</strong> — saved network, using its trained agent "
+               f"({ep} episode{'s' if ep != 1 else ''} learned)")
+    elif ident.get("status") == "new":
+        who = f"<strong>{ident.get('display')}</strong> — new network, not trained yet"
     else:
-        issue_str = " &nbsp;|&nbsp; ".join(validation_issues)
-        render_alert(
-            f"<strong>Topology Attention Required:</strong> {issue_str}",
-            alert_type="warning"
-        )
+        who = "<strong>Empty canvas</strong> — add sensors with the canvas buttons"
+    hops = max(0, len(routing_info.get("primary_path") or []) - 1)
+    ready = (f"{len(graph.nodes)} nodes · route found ({hops} hops)" if is_valid
+             else "not ready: " + "; ".join(validation_issues))
+    sep = f"<span style='color:{COLOR_MUTED_TEXT}; margin:0 10px;'>|</span>"
+    st.markdown(
+        f"<div style='background:{COLOR_DARK_MOSS}; border:1px solid #3B5A4B; border-left:4px solid "
+        f"{COLOR_LIME_ACCENT if is_valid else COLOR_FAILURE_RED}; border-radius:8px; padding:9px 14px; "
+        f"font-size:0.88rem; color:{COLOR_OFF_WHITE}; margin:4px 0 10px 0;'>"
+        f"{who}{sep}{ready}{sep}Failure: {failure_summary(graph)}</div>",
+        unsafe_allow_html=True
+    )
 
     # 4. Main Canvas & Property Inspector Grid
     col_canvas, col_inspector = st.columns([3.4, 2.0])
@@ -269,7 +256,8 @@ def render_build_network_view():
                 <span style="color: {COLOR_MUTED_GREEN}; font-weight: 600;">● Acoustic Sensor / Relay</span>
                 <span style="color: {COLOR_WARM_SAND}; font-weight: 600;">● Surface Sink / Gateway</span>
                 <span style="color: {COLOR_FAILURE_RED}; font-weight: 600;">● Failed Node (Scheduled)</span>
-                <span style="color: {COLOR_MUTED_TEXT};">| Click any node or link to inspect and modify below</span>
+                <span style="color: {COLOR_FAILURE_RED}; font-weight: 600;">··· Too far (not in range, never used)</span>
+                <span style="color: {COLOR_MUTED_TEXT};">| Links appear automatically between sensors in range</span>
             </div>
             """,
             unsafe_allow_html=True
@@ -277,12 +265,15 @@ def render_build_network_view():
 
     with col_inspector:
         # Inspector Tabs
-        tab_node, tab_link, tab_fault = st.tabs(["Node Editor", "Link Editor", "Fault Injection"])
+        tab_node, tab_fault, tab_quick, tab_link = st.tabs(["Node Editor", "Fault Injection", "Quick setup", "Links"])
+
+        with tab_quick:
+            _quick_setup(graph)
 
         # TAB 1: NODE EDITOR
         with tab_node:
             if not graph.nodes:
-                st.info("No nodes in the network. Click '+ Add Node' above.")
+                st.info("No nodes yet. Use + Sensor / + Source / + Sink on the canvas.")
             else:
                 node_ids = sorted(list(graph.nodes.keys()))
                 curr_sel = st.session_state.selected_node_id
@@ -307,25 +298,29 @@ def render_build_network_view():
                 target_node = graph.nodes[selected_id]
 
                 # Edit fields inside form for Enter key submission and seamless typing
-                with st.form(key=f"node_editor_form_{selected_id}"):
-                    new_name = st.text_input("Node Label / Name", value=target_node.name, key=f"name_input_{selected_id}")
+                # widget keys change whenever the node changes (loaded, generated, renumbered or dragged),
+                # so the editor always shows the node's current values, never old ones
+                _n = target_node
+                wk = f"{selected_id}_{abs(hash((st.session_state.network_graph.name, _n.x, _n.y, _n.depth, _n.energy, _n.tx_range, _n.role, _n.name, _n.status))) % 10**9}"
+                with st.form(key=f"node_editor_form_{wk}"):
+                    new_name = st.text_input("Node Label / Name", value=target_node.name, key=f"name_input_{wk}")
                     role_opts = ["source", "relay", "sensor", "sink"]
                     role_idx = role_opts.index(target_node.role) if target_node.role in role_opts else 1
-                    new_role = st.selectbox("Role", role_opts, index=role_idx, key=f"role_input_{selected_id}")
+                    new_role = st.selectbox("Role", role_opts, index=role_idx, key=f"role_input_{wk}")
 
                     c_x, c_y = st.columns(2)
                     with c_x:
-                        new_x = st.number_input("Position X (px)", value=float(target_node.x), step=10.0, key=f"x_input_{selected_id}")
+                        new_x = st.number_input("Position X (px)", value=float(target_node.x), step=10.0, key=f"x_input_{wk}")
                     with c_y:
-                        new_y = st.number_input("Position Y (px)", value=float(target_node.y), step=10.0, key=f"y_input_{selected_id}")
+                        new_y = st.number_input("Position Y (px)", value=float(target_node.y), step=10.0, key=f"y_input_{wk}")
 
-                    new_depth = st.slider("Depth (meters from surface)", 0.0, 100.0, float(target_node.depth), step=1.0, key=f"depth_input_{selected_id}")
-                    new_energy = st.slider("Initial Energy (J)", 0.0, 100.0, float(target_node.energy), step=5.0, key=f"energy_input_{selected_id}")
-                    new_range = st.slider("Acoustic Range (m)", 100.0, 450.0, float(target_node.tx_range), step=10.0, key=f"range_input_{selected_id}")
+                    new_depth = st.slider("Depth (meters from surface)", 0.0, 100.0, float(target_node.depth), step=1.0, key=f"depth_input_{wk}")
+                    new_energy = st.slider("Initial Energy (J)", 0.0, 100.0, float(target_node.energy), step=5.0, key=f"energy_input_{wk}")
+                    new_range = st.slider("Acoustic Range (m)", 100.0, 450.0, float(target_node.tx_range), step=10.0, key=f"range_input_{wk}")
 
                     status_opts = ["Operational", "Low Battery", "Failed"]
                     stat_idx = status_opts.index(target_node.status) if target_node.status in status_opts else 0
-                    new_status = st.selectbox("Node Status", status_opts, index=stat_idx, key=f"status_input_{selected_id}")
+                    new_status = st.selectbox("Node Status", status_opts, index=stat_idx, key=f"status_input_{wk}")
 
                     submitted_n = st.form_submit_button("Apply Node Changes (Enter ↵)", use_container_width=True)
                     if submitted_n:
@@ -347,108 +342,44 @@ def render_build_network_view():
                     st.warning(f"Deleted Node {selected_id}")
                     st.rerun()
 
-        # TAB 2: LINK EDITOR
+        # TAB 2: LINKS (read-only) - links follow acoustic range automatically
         with tab_link:
-            st.markdown(f"<div style='font-size:0.85rem; color:{COLOR_MUTED_TEXT}; margin-bottom:8px;'>Connect or configure acoustic links between sensors:</div>", unsafe_allow_html=True)
-            
-            # Connect new link tool
-            with st.expander("Connect New Link", expanded=True):
-                node_keys = sorted(list(graph.nodes.keys()))
-                if len(node_keys) < 2:
-                    st.info("Add at least two nodes on the canvas to connect them.")
-                else:
-                    with st.form(key="form_connect_link"):
-                        col_u, col_v = st.columns(2)
-                        curr_sel = st.session_state.selected_node_id
-                        u_idx = node_keys.index(curr_sel) if curr_sel in node_keys else 0
-                        v_idx = 0 if u_idx == len(node_keys) - 1 else u_idx + 1
-
-                        if st.session_state.get("link_add_u") not in node_keys:
-                            st.session_state.pop("link_add_u", None)
-                        if st.session_state.get("link_add_v") not in node_keys or st.session_state.get("link_add_v") == st.session_state.get("link_add_u"):
-                            st.session_state.pop("link_add_v", None)
-
-                        with col_u:
-                            add_u = st.selectbox(
-                                "Endpoint A",
-                                node_keys,
-                                index=u_idx,
-                                key="link_add_u",
-                                format_func=lambda nid: f"Node {nid} ({graph.nodes[nid].role.capitalize()})"
-                            )
-                        with col_v:
-                            add_v = st.selectbox(
-                                "Endpoint B",
-                                node_keys,
-                                index=v_idx,
-                                key="link_add_v",
-                                format_func=lambda nid: f"Node {nid} ({graph.nodes[nid].role.capitalize()})"
-                            )
-
-                        submitted_c = st.form_submit_button("Create Link (Enter ↵)", use_container_width=True)
-                        if submitted_c:
-                            if add_u == add_v:
-                                st.error("Cannot connect a node to itself.")
-                            else:
-                                lid = f"{min(add_u, add_v)}-{max(add_u, add_v)}"
-                                if lid in graph.links:
-                                    st.warning(f"Link {lid} already exists between Node {add_u} and Node {add_v} (duplicate prevented).")
-                                else:
-                                    n1 = graph.nodes[add_u]
-                                    n2 = graph.nodes[add_v]
-                                    dist = n1.distance_to(n2)
-                                    eff_range = max(n1.tx_range, n2.tx_range)
-                                    link = graph.add_link(add_u, add_v)
-                                    if link:
-                                        if dist > eff_range:
-                                            st.warning(f"Connected Node {add_u} ↔ Node {add_v} ({dist:.1f}m), but distance exceeds nominal acoustic range ({eff_range:.1f}m).")
-                                        else:
-                                            st.success(f"Connected Node {add_u} ↔ Node {add_v} ({dist:.1f}m).")
-                                        st.rerun()
-                                    else:
-                                        st.warning("Could not establish link.")
-
-            # Inspect existing link
+            st.markdown(
+                f"<div style='font-size:0.85rem; color:{COLOR_MUTED_TEXT}; margin-bottom:8px;'>"
+                "Links are not drawn by hand. Underwater sound reaches every sensor in range, so two sensors are "
+                "linked when their distance is within <b>both</b> acoustic ranges (data one way, reply back). "
+                "To change links, move a sensor or change its range in the Node Editor.</div>",
+                unsafe_allow_html=True
+            )
+            graph.sync_links_with_range()
             if not graph.links:
-                st.info("No links currently exist. Create one above.")
+                st.info("No sensors are within range of each other yet. Move them closer or increase their range.")
             else:
-                link_ids = sorted(list(graph.links.keys()))
-                selected_lid = st.selectbox(
-                    "Inspect Existing Link",
-                    link_ids,
-                    key="link_inspect_selector",
-                    format_func=lambda lid: f"Link {lid} ({graph.links[lid].distance:.1f}m)"
+                import pandas as pd
+                rows = []
+                for lid in sorted(graph.links, key=lambda k: (graph.links[k].status == "Too far", graph.links[k].distance)):
+                    l = graph.links[lid]
+                    n1, n2 = graph.nodes.get(l.source_id), graph.nodes.get(l.target_id)
+                    reach = min(n1.tx_range, n2.tx_range) if (n1 and n2) else 0.0
+                    rows.append({
+                        "Link": f"{l.source_id} ↔ {l.target_id}",
+                        "Distance (m)": round(l.distance, 1),
+                        "Range limit (m)": round(reach, 1),
+                        "Status": "Too far (not used)" if l.status == "Too far" else "In range",
+                        "Sound delay (ms)": round(l.distance / 1500.0 * 1000, 1),
+                    })
+                df = pd.DataFrame(rows)
+                st.dataframe(
+                    df.style.map(lambda v: f"color: {COLOR_FAILURE_RED}" if str(v).startswith("Too far") else f"color: {COLOR_LIME_ACCENT}",
+                                 subset=["Status"]).format(
+                        {"Distance (m)": "{:.0f}", "Range limit (m)": "{:.0f}", "Sound delay (ms)": "{:.0f}"}),
+                    use_container_width=True, hide_index=True,
                 )
-                target_link = graph.links[selected_lid]
-
-                st.markdown(
-                    f"""
-                    <div style="background-color: {COLOR_DARK_MOSS}; padding: 10px; border-radius: 6px; margin-bottom: 10px; font-size: 0.85rem;">
-                        <strong>Endpoints:</strong> Node {target_link.source_id} &lt;--&gt; Node {target_link.target_id}<br>
-                        <strong>Physical Distance:</strong> {target_link.distance:.1f} meters<br>
-                        <strong>Estimated Propagation Delay:</strong> {(target_link.distance / 1500.0 * 1000):.1f} ms
-                    </div>
-                    """,
-                    unsafe_allow_html=True
+                n_far = sum(1 for r in rows if r["Status"].startswith("Too far"))
+                st.caption(
+                    f"{len(rows) - n_far} links in range" + (f", {n_far} too far (shown red dotted on the canvas)." if n_far else ".")
+                    + " Sound delay = distance ÷ 1500 m/s."
                 )
-
-                with st.form(key=f"form_edit_link_{selected_lid}"):
-                    new_quality = st.slider("Link Quality (0.0 to 1.0)", 0.1, 1.0, float(target_link.quality), step=0.05, key=f"lq_input_{selected_lid}")
-                    link_status_opts = ["Active", "Weak", "Disabled"]
-                    ls_idx = link_status_opts.index(target_link.status) if target_link.status in link_status_opts else 0
-                    new_l_status = st.selectbox("Link State", link_status_opts, index=ls_idx, key=f"ls_input_{selected_lid}")
-
-                    submitted_l = st.form_submit_button("Apply Link Changes (Enter ↵)", use_container_width=True)
-                    if submitted_l:
-                        target_link.quality = new_quality
-                        target_link.status = new_l_status
-                        st.success(f"Updated Link {selected_lid}")
-                        st.rerun()
-
-                if st.button("Sever Link", key=f"btn_sever_link_{selected_lid}", use_container_width=True):
-                    graph.remove_link(target_link.source_id, target_link.target_id)
-                    st.warning(f"Severed Link {selected_lid}")
-                    st.rerun()
 
         # TAB 3: FAULT INJECTION CONFIGURATION
         with tab_fault:
@@ -476,8 +407,8 @@ def render_build_network_view():
                 fail_time = st.slider(
                     "Failure Trigger Timestamp (t_fail in seconds)",
                     min_value=5.0,
-                    max_value=60.0,
-                    value=float(fc.failure_time),
+                    max_value=max(60.0, float(fc.failure_time)),
+                    value=float(max(5.0, fc.failure_time)),
                     step=1.0,
                     key="slider_fail_time",
                     help="Simulation time at which the scheduled fault injection occurs."
@@ -489,6 +420,7 @@ def render_build_network_view():
                     fc.failed_links = []
                     fc.failure_time = fail_time
                     for nid, n in graph.nodes.items():
+                        n.failure_time = None          # one time for all (Quick setup can stagger them)
                         if nid in fail_nodes_selected:
                             n.status = "Failed"
                         elif n.status == "Failed":
@@ -500,14 +432,16 @@ def render_build_network_view():
                 fc.failed_nodes = []
                 fc.failed_links = []
                 for n in graph.nodes.values():
+                    n.failure_time = None
                     if n.status == "Failed":
                         n.status = "Operational"
+                st.session_state.pop("multi_fail_nodes", None)
                 st.info("All faults cleared.")
                 st.rerun()
 
             # Dynamic Path Prediction & Discovered Routes
             st.markdown("---")
-            st.markdown(f"<strong style='color:{COLOR_LIME_ACCENT}; font-size:0.85rem;'>ROUTING PREVIEW &amp; PATH DISCOVERY</strong>", unsafe_allow_html=True)
+            st.markdown(f"<strong style='color:{COLOR_LIME_ACCENT}; font-size:0.85rem;'>ROUTING PREVIEW (estimate, not the simulation)</strong>", unsafe_allow_html=True)
             r_info = graph.compute_simulation_routing()
             p_path = r_info.get("primary_path", [])
             rec_path = r_info.get("recovery_path", [])
@@ -524,11 +458,12 @@ def render_build_network_view():
             st.markdown(
                 f"""
                 <div style="background-color:{COLOR_DEEP_FOREST}; border:1px solid #3B5A4B; padding:10px; border-radius:6px; font-size:0.82rem; margin-top:6px;">
-                    <div><span style="color:{COLOR_LIME_ACCENT}; font-weight:600;">Shortest Normal Path:</span> <code>{p_str}</code></div>
-                    <div style="margin-top:4px;"><span style="color:{COLOR_WARM_SAND}; font-weight:600;">Self-Healing Detour:</span> <code>{rec_str}</code></div>
+                    <div><span style="color:{COLOR_LIME_ACCENT}; font-weight:600;">Expected normal path:</span> <code>{p_str}</code></div>
+                    <div style="margin-top:4px;"><span style="color:{COLOR_WARM_SAND}; font-weight:600;">Expected detour if the sensor fails:</span> <code>{rec_str}</code></div>
+                    <div style="margin-top:4px; font-size:0.75rem; color:{COLOR_MUTED_TEXT};">Estimate only: cheapest path without the failed sensor (short, good links). In the simulation each sensor picks its own next hop with rules + Q-learning, which forms the real detour.</div>
                     <div style="margin-top:4px;"><span style="color:{COLOR_MUTED_TEXT}; font-weight:600;">Discovered End-to-End Paths:</span> <strong>{len(disc_paths)}</strong> loop-free route(s)</div>
                     <div style="margin-top:6px; font-size:0.75rem; color:{COLOR_MUTED_TEXT};">
-                        Recovery active: {'Yes (alternate route available)' if r_info.get('has_recovery') else 'No detour needed / no alternative'}
+                        Backup path exists: {'Yes' if r_info.get('has_recovery') else 'No (add a backup sensor, or no failure is set)'}
                     </div>
                 </div>
                 """,
@@ -560,3 +495,151 @@ def render_build_network_view():
                 st.session_state.sim_auto_start = True
                 set_active_section("Simulation")
                 st.rerun()
+
+
+# ---------------------------------------------------------------------------------------------
+# Quick setup (bulk tools for big networks)
+# ---------------------------------------------------------------------------------------------
+def _relay_ids(graph: NetworkGraph) -> list:
+    return sorted(nid for nid, n in graph.nodes.items() if n.role not in ("source", "sink"))
+
+
+def _path_exists_without(graph: NetworkGraph, failed) -> bool:
+    srcs, snks = graph.get_source_nodes(), graph.get_sink_nodes()
+    if not srcs or not snks:
+        return False
+    g = NetworkGraph.from_dict(graph.to_dict())
+    g.sync_links_with_range()
+    for n in g.nodes.values():
+        n.status = "Operational"
+    return bool(g.find_path(srcs[0].id, snks[0].id, excluded_nodes=set(failed)))
+
+
+def _apply_failures(graph: NetworkGraph, ids, t0: float, stagger_dt, what: str) -> None:
+    """Set these sensors to fail (all at t0, or one after another every stagger_dt seconds)."""
+    ids = [int(i) for i in ids]
+    fc = graph.failure_config
+    fc.failed_nodes = ids
+    fc.failed_links = []
+    fc.failure_time = float(t0)
+    for nid, n in graph.nodes.items():
+        n.failure_time = None
+        if n.status == "Failed":
+            n.status = "Operational"
+    for k, nid in enumerate(ids):
+        graph.nodes[nid].status = "Failed"
+        if stagger_dt:
+            graph.nodes[nid].failure_time = float(t0 + k * stagger_dt)
+    # keep the Fault Injection form in step with what was just set
+    # the Fault Injection form forgets its old values on the next run, so it shows these
+    st.session_state.qs_reset_form = True
+    when = (f"one after another from {t0:.0f} s, every {stagger_dt:.0f} s" if stagger_dt and len(ids) > 1
+            else f"at {t0:.0f} s")
+    ok = _path_exists_without(graph, ids)
+    st.session_state.qs_msg = (
+        f"{what}: sensor{'s' if len(ids) != 1 else ''} {', '.join(map(str, ids)) or '—'} "
+        f"fail{'s' if len(ids) == 1 else ''} {when}. "
+        + ("A path from source to sink still exists without them."
+           if ok else "Warning: without all of them the source cannot reach the sink at all."), ok)
+
+
+def _quick_setup(graph: NetworkGraph) -> None:
+    """Bulk tools for big networks; they fill the Fault Injection tab and the node settings."""
+    import random as _random
+    from views.training import _current_route, _relays_on_route
+
+    msg = st.session_state.pop("qs_msg", None)
+    if msg:
+        (st.success if msg[1] else st.warning)(msg[0])
+
+    relays_all = _relay_ids(graph)
+    route, route_from = _current_route(graph)
+    route_relays = [n for n in route[1:-1] if n in graph.nodes and graph.nodes[n].role not in ("source", "sink")]
+    st.caption("Route now: " + (" → ".join(map(str, route)) or "—"))
+
+    st.markdown("**Fail many sensors** (fills the Fault Injection tab)")
+    t1, t2 = st.columns(2)
+    t0 = t1.number_input("Failure time (s)", min_value=5, value=int(graph.failure_config.failure_time or 15),
+                         step=1, key="qs_t0")
+    dt = t2.number_input("Then every (s)", min_value=1, value=5, step=1, key="qs_dt",
+                         help="Used when 'One after another' is on.")
+    stagger = st.toggle("One after another", key="qs_stagger",
+                        help="Instead of all at once, the sensors fail one by one, every few seconds.")
+    step = float(dt) if stagger else None
+
+    r1, r2 = st.columns(2)
+    if r1.button("Route's middle relay", use_container_width=True, key="qs_route_mid", disabled=not route_relays):
+        _apply_failures(graph, _relays_on_route(graph, route, 1), t0, step, "Route's middle relay")
+        st.rerun()
+    if r2.button("All route relays", use_container_width=True, key="qs_route_all", disabled=not route_relays):
+        _apply_failures(graph, route_relays, t0, step, "All route relays")
+        st.rerun()
+
+    n1, n2 = st.columns(2)
+    n_rand = n1.number_input("How many", min_value=1, max_value=max(1, len(relays_all)),
+                             value=min(5, max(1, len(relays_all))), step=1, key="qs_nrand")
+    n2.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+    if n2.button("Random sensors", use_container_width=True, key="qs_rand", disabled=not relays_all,
+                 help="A path from source to sink is always kept."):
+        rnd = _random.Random()
+        pool, chosen = list(relays_all), []
+        rnd.shuffle(pool)
+        for nid in pool:
+            if len(chosen) >= int(n_rand):
+                break
+            if _path_exists_without(graph, chosen + [nid]):
+                chosen.append(nid)
+        _apply_failures(graph, chosen, t0, step, f"{len(chosen)} random sensors")
+        st.rerun()
+
+    a1, a2 = st.columns(2)
+    centre = a1.selectbox("Area around sensor", relays_all, key="qs_centre") if relays_all else None
+    radius = a2.number_input("Radius (m)", min_value=10, value=150, step=10, key="qs_radius")
+    if st.button("Fail this area", use_container_width=True, key="qs_area", disabled=centre is None):
+        cn = graph.nodes[centre]
+        area = [nid for nid in relays_all if graph.nodes[nid].distance_to(cn) <= float(radius)]
+        _apply_failures(graph, area, t0, step, f"Area of {radius} m around sensor {centre}")
+        st.rerun()
+
+    st.markdown("**Batteries**")
+    v1, v2 = st.columns(2)
+    v_all = v1.number_input("Battery for all (J)", min_value=1, value=100, step=5, key="qs_b_all")
+    v2.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+    if v2.button("Set for all", use_container_width=True, key="qs_b_all_btn"):
+        for n in graph.nodes.values():
+            n.energy = float(v_all)
+        st.session_state.qs_msg = (f"Every node now starts with {v_all} J.", True)
+        st.rerun()
+    w1, w2 = st.columns(2)
+    lo = w1.number_input("Random from (J)", min_value=1, value=40, step=5, key="qs_b_lo")
+    hi = w2.number_input("to (J)", min_value=1, value=100, step=5, key="qs_b_hi")
+    if st.button("Random battery for sensors", use_container_width=True, key="qs_b_rand_btn"):
+        rnd = _random.Random()
+        a_, b_ = sorted((float(lo), float(hi)))
+        for n in graph.nodes.values():
+            if n.role not in ("source", "sink"):
+                n.energy = float(round(rnd.uniform(a_, b_)))
+        st.session_state.qs_msg = (f"Sensor batteries set at random between {a_:.0f} and {b_:.0f} J "
+                                   "(source and sink unchanged).", True)
+        st.rerun()
+    x1, x2 = st.columns(2)
+    v_low = x1.number_input("Low battery (J)", min_value=1, value=10, step=1, key="qs_b_low")
+    x2.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+    if x2.button("On the route", use_container_width=True, key="qs_b_low_btn", disabled=not route_relays,
+                 help="Gives the route's relays this battery, so they may run out during a long run."):
+        for nid in route_relays:
+            graph.nodes[nid].energy = float(v_low)
+        st.session_state.qs_msg = (f"Route relays {', '.join(map(str, route_relays))} now start with {v_low} J — "
+                                   "they may run out during a long run (a natural failure).", True)
+        st.rerun()
+
+    st.markdown("**Range**")
+    y1, y2 = st.columns(2)
+    v_rng = y1.number_input("Range for all (m)", min_value=10, value=250, step=10, key="qs_range")
+    y2.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+    if y2.button("Set for all", use_container_width=True, key="qs_range_btn"):
+        for n in graph.nodes.values():
+            n.tx_range = float(v_rng)
+        graph.sync_links_with_range()
+        st.session_state.qs_msg = (f"Every node's range is now {v_rng} m; links were redrawn.", True)
+        st.rerun()

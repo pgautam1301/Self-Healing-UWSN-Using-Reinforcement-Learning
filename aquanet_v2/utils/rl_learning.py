@@ -301,7 +301,45 @@ def agent_info(topology_name: str) -> Dict[str, Any]:
             "last_updated": meta.get("last_updated"), "table": read_agent_file(p)}
 
 
-def bump_agent_meta(topology_name: str, runs_added: int, when: str) -> None:
+def network_signature(graph) -> Dict[str, List]:
+    """The sensors and the in-range links of a network. Saved with the agent so the app can
+    tell when the network was changed after the agent learned on it."""
+    from models.uwsn_graph import NetworkGraph
+    g = NetworkGraph.from_dict(graph.to_dict())
+    g.sync_links_with_range()
+    links = sorted({"-".join(str(x) for x in sorted((l.source_id, l.target_id)))
+                    for l in g.links.values() if l.status != "Too far"})
+    # layout = each node's place and range: lets the app recognise this network again later (+-5 m)
+    layout = [{"id": int(n.id), "role": n.role, "name": n.name, "x": round(float(n.x), 2), "y": round(float(n.y), 2),
+               "depth": round(float(n.depth), 2), "range": round(float(n.tx_range), 2), "energy": float(n.energy)}
+              for n in sorted(g.nodes.values(), key=lambda n: n.id)]
+    return {"nodes": sorted(int(n) for n in g.nodes), "links": links, "layout": layout}
+
+
+def network_changes(graph) -> Optional[Dict[str, List]]:
+    """None if the network still matches the one the agent learned on (or nothing is known).
+    Otherwise what changed: added/removed sensors and links."""
+    meta_p = agent_path_for(graph.name).replace(".txt", ".json")
+    if not os.path.isfile(agent_path_for(graph.name)) or not os.path.isfile(meta_p):
+        return None
+    try:
+        with open(meta_p, "r", encoding="utf-8") as f:
+            old = json.load(f).get("signature")
+    except Exception:
+        return None
+    if not old:
+        return None
+    new = network_signature(graph)
+    diff = {
+        "nodes_added": sorted(set(new["nodes"]) - set(old["nodes"])),
+        "nodes_removed": sorted(set(old["nodes"]) - set(new["nodes"])),
+        "links_added": sorted(set(new["links"]) - set(old["links"])),
+        "links_removed": sorted(set(old["links"]) - set(new["links"])),
+    }
+    return diff if any(diff.values()) else None
+
+
+def bump_agent_meta(topology_name: str, runs_added: int, when: str, signature: Optional[Dict] = None) -> None:
     p = agent_path_for(topology_name).replace(".txt", ".json")
     meta = {"runs_trained": 0}
     if os.path.isfile(p):
@@ -312,6 +350,9 @@ def bump_agent_meta(topology_name: str, runs_added: int, when: str) -> None:
             pass
     meta["runs_trained"] = int(meta.get("runs_trained", 0)) + runs_added
     meta["last_updated"] = when
+    meta["network_name"] = topology_name
+    if signature is not None:
+        meta["signature"] = signature
     with open(p, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
 

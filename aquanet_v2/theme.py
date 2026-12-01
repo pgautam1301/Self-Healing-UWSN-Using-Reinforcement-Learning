@@ -140,6 +140,25 @@ def get_custom_css() -> str:
         outline-offset: 2px !important;
     }}
     
+    /* Only the top menu is pushed to the right; other radio groups start at the left */
+    div[data-testid="stRadio"] > div[data-testid="stRadioGroup"] {{
+        justify-content: flex-start;
+        flex-wrap: wrap;
+    }}
+    .st-key-top_nav_radio div[data-testid="stRadio"] > div[data-testid="stRadioGroup"] {{
+        justify-content: flex-end;
+    }}
+
+    /* The question above a radio group ("Start the agent from") is plain text, not a pill */
+    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"],
+    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"]:hover {{
+        background-color: transparent !important;
+        border: none !important;
+        padding: 0 0 0.25rem 0 !important;
+        color: {COLOR_OFF_WHITE} !important;
+        cursor: default !important;
+    }}
+
     /* Selected Radio item (Streamlit creates div span or radio input) */
     div[data-testid="stRadio"] label[data-checked="true"],
     div[data-testid="stRadio"] div[aria-checked="true"] {{
@@ -199,11 +218,14 @@ def get_custom_css() -> str:
         color: {COLOR_OFF_WHITE} !important;
     }}
     button[data-baseweb="tab"] p {{
-        color: {COLOR_MUTED_TEXT} !important;
+        color: {COLOR_OFF_WHITE} !important;
+        opacity: 0.85;
+        font-size: 0.95rem !important;
     }}
     button[data-baseweb="tab"][aria-selected="true"] p {{
         color: {COLOR_LIME} !important;
         font-weight: 700 !important;
+        opacity: 1;
     }}
 
     /* Metric Indicators */
@@ -245,7 +267,8 @@ def get_custom_css() -> str:
     }}
     
     /* Standard Buttons */
-    div.stButton > button {{
+    div.stButton button,
+    div[data-testid="stFormSubmitButton"] button {{
         background-color: {COLOR_PANEL} !important;
         color: {COLOR_OFF_WHITE} !important;
         border: 1px solid {COLOR_BORDER} !important;
@@ -257,13 +280,15 @@ def get_custom_css() -> str:
         outline: none !important;
     }}
     
-    div.stButton > button:hover {{
+    div.stButton button:hover,
+    div[data-testid="stFormSubmitButton"] button:hover {{
         background-color: {COLOR_HOVER} !important;
         border-color: {COLOR_LIME} !important;
         color: {COLOR_LIME} !important;
     }}
     
-    div.stButton > button:focus-visible {{
+    div.stButton button:focus-visible,
+    div[data-testid="stFormSubmitButton"] button:focus-visible {{
         background-color: {COLOR_PANEL} !important;
         color: {COLOR_LIME} !important;
         border-color: {COLOR_LIME} !important;
@@ -272,14 +297,15 @@ def get_custom_css() -> str:
         box-shadow: 0 0 10px rgba(197, 216, 109, 0.4) !important;
     }}
 
-    div.stButton > button:active {{
+    div.stButton button:active,
+    div[data-testid="stFormSubmitButton"] button:active {{
         background-color: {COLOR_LIME} !important;
         color: {COLOR_BG} !important;
         border-color: {COLOR_LIME} !important;
     }}
     
     /* Primary Action Buttons */
-    div.stButton > button[kind="primary"],
+    div.stButton button[kind="primary"],
     .st-emotion-cache-19rx701 {{
         background-color: {COLOR_LIME} !important;
         color: {COLOR_BG} !important;
@@ -287,13 +313,13 @@ def get_custom_css() -> str:
         font-weight: 700 !important;
     }}
     
-    div.stButton > button[kind="primary"]:hover {{
+    div.stButton button[kind="primary"]:hover {{
         background-color: #B5C85D !important;
         color: {COLOR_BG} !important;
         box-shadow: 0 4px 12px rgba(197, 216, 109, 0.35) !important;
     }}
 
-    div.stButton > button[kind="primary"]:focus-visible {{
+    div.stButton button[kind="primary"]:focus-visible {{
         outline: 2px solid {COLOR_OFF_WHITE} !important;
         outline-offset: 2px !important;
     }}

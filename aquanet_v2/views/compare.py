@@ -23,7 +23,8 @@ from theme import (
     COLOR_MUTED_TEXT, COLOR_BORDER, COLOR_PANEL_ALT,
 )
 from utils.rl_learning import agent_info
-from utils.run_store import run_with_agent, list_runs, load_run, failure_summary
+from utils.network_identity import display_name
+from utils.run_store import run_with_agent, list_runs, failure_summary
 from views.results_common import explain_box, PLOT_LAYOUT
 
 AGENTS = {
@@ -89,45 +90,6 @@ def _bar(df: pd.DataFrame, col: str, title: str, yaxis: str, key: str, higher_be
     st.plotly_chart(fig, use_container_width=True, theme=None, key=key)
 
 
-def _delivery_race(runs: Dict[str, Dict[str, Any]], fail_time, key: str):
-    """Animated 'race': packets delivered to the sink over simulation time, one line per agent."""
-    t_end = max((max(r.get("delivery_times") or [0]) for r in runs.values()), default=10) + 2
-    steps = [round(i * 1.0, 1) for i in range(0, int(t_end) + 2)]
-
-    def counts_until(times, t):
-        return sum(1 for x in times if x <= t)
-
-    fig = go.Figure()
-    for a, r in runs.items():
-        times = r.get("delivery_times") or []
-        fig.add_scatter(x=steps, y=[counts_until(times, t) for t in steps], mode="lines",
-                        name=AGENTS[a]["short"], line=dict(color=AGENTS[a]["color"], width=3))
-    frames = []
-    for i in range(2, len(steps) + 1, 2):
-        xs = steps[:i]
-        frames.append(go.Frame(data=[
-            go.Scatter(x=xs, y=[counts_until(r.get("delivery_times") or [], t) for t in xs])
-            for r in runs.values()
-        ], name=str(i)))
-    fig.frames = frames
-    if fail_time is not None:
-        fig.add_vline(x=fail_time, line=dict(color=COLOR_RED, dash="dash"),
-                      annotation_text="sensor fails", annotation_font_color=COLOR_RED)
-    fig.update_layout(
-        title="Packets delivered to the sink over time (press ▶ Play below to watch the race)", height=460,
-        xaxis=dict(title="Simulation time (s)", range=[0, t_end]),
-        yaxis=dict(title="Packets delivered (total)", range=[0, max(1, max(len(r.get('delivery_times') or []) for r in runs.values())) * 1.08]),
-        updatemenus=[dict(type="buttons", direction="left", x=0.0, y=-0.2, xanchor="left", yanchor="top", showactive=False, buttons=[
-            dict(label="▶ Play", method="animate",
-                 args=[None, dict(frame=dict(duration=120, redraw=True), fromcurrent=True, transition=dict(duration=0))]),
-            dict(label="⏸ Pause", method="animate",
-                 args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")]),
-        ])],
-        **PLOT_LAYOUT,
-    )
-    st.plotly_chart(fig, use_container_width=True, theme=None, key=key)
-
-
 def _concept_table_html() -> str:
     marks = {"yes": "✅", "part": "⚠️", "no": "❌"}
     head = ["Approach", "Handles a broken sensor?", "Learns?", "Fits a small sensor?", "Easy to explain?", "In short"]
@@ -160,10 +122,11 @@ def render_compare_view() -> None:
     )
 
     agent = agent_info(graph.name)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Network", f"{graph.name} ({len(graph.nodes)} nodes)")
+    c1, c2 = st.columns(2)
+    c1.metric("Network", f"{display_name(graph.name, len(graph.nodes))} ({len(graph.nodes)} nodes)")
     c2.metric("Failure", failure_summary(graph))
-    c3.metric("Trained agent", f"{agent['runs_trained']} episodes" if agent["exists"] else "Not trained yet")
+    st.caption("The network and the failure are the ones set in **Build Network** — change them there to compare "
+               "on a different setup.")
     if not graph.failure_config.failed_nodes:
         st.warning("No failure is set. Set a sensor to fail in **Build Network → Fault Injection** to test self-healing.")
     if not agent["exists"]:
@@ -176,11 +139,15 @@ def render_compare_view() -> None:
         chosen = []
         for i, (a, info) in enumerate(AGENTS.items()):
             with cols[i]:
-                if st.checkbox(info["short"], value=True, key=f"cmp_{a}", help=info["how"]):
+                if st.checkbox(info["short"], value=(a in ("rl_trained", "rules", "dbr")), key=f"cmp_{a}", help=info["how"]):
                     chosen.append(a)
         f1, f2 = st.columns(2)
         packets = f1.slider("Packets per run", 20, 100, 50, step=10)
-        seeds = f2.slider("Repeats per agent (different random seeds)", 1, 5, 3)
+        seeds = f2.slider("Runs per agent", 1, 5, 3,
+                          help="How many times each agent is run. Each run uses a different random seed "
+                               "(slightly different sound timing and losses), and the results are averaged, "
+                               "so one lucky or unlucky run does not decide the winner. All agents get the "
+                               "same seeds, so the test stays fair.")
         go_btn = st.form_submit_button("⚖️ Run comparison", type="primary", use_container_width=True)
 
     if go_btn and chosen:
@@ -190,7 +157,7 @@ def render_compare_view() -> None:
         done, errors = 0, []
         for s in range(1, seeds + 1):
             for a in chosen:
-                bar.progress(done / total, text=f"Running {AGENTS[a]['short']} (seed {s}/{seeds}) in NS-3...")
+                bar.progress(done / total, text=f"Running {AGENTS[a]['short']} (run {s}/{seeds}) in NS-3...")
                 rec = run_with_agent(graph, packet_count=packets, seed=200 + s, kind="comparison",
                                      agent_label=a, comparison_id=cmp_id, **AGENTS[a]["kw"])
                 if not rec.get("success"):
@@ -249,8 +216,6 @@ def _render_results(runs: List[Dict[str, Any]]) -> None:
             "Energy per packet (J)": _mean([(r["total_energy"] / r["rx"]) if r["rx"] else None for r in rs]),
         })
     df = pd.DataFrame(rows)
-    full0 = load_run(runs[0]["run_id"]) or {}
-    fail_time = full0.get("failure_time") if full0.get("failed_nodes") else None
 
     # Verdict in plain words (computed from the data, never hard-coded)
     st.markdown("### Result")
@@ -291,40 +256,9 @@ def _render_results(runs: List[Dict[str, Any]]) -> None:
                          f"with delivery: see <b>energy per delivered packet</b> in the table below.")
             explain_box(text)
 
-    # Charts
-    st.markdown("### Graphs")
-    by_seed1 = {}
-    for a in order:
-        first = sorted(by_agent[a], key=lambda r: r.get("seed", 0))[0]
-        full = load_run(first["run_id"])
-        if full:
-            by_seed1[a] = full
-    if by_seed1:
-        _delivery_race(by_seed1, fail_time, key="cmp_race")
-
-    g1, g2 = st.columns(2)
-    with g1:
-        _bar(df, "PDR (%)", "Packets delivered (%)", "PDR (%)", "cmp_pdr", True)
-    with g2:
-        _bar(df, "Lost packets", "Packets lost", "Packets", "cmp_lost", False)
-    g3, g4 = st.columns(2)
-    with g3:
-        _bar(df, "Energy (J)", "Total energy used", "Joules", "cmp_energy", False)
-    with g4:
-        if df["Delay (s)"].notna().any():
-            _bar(df.fillna({"Delay (s)": 0}), "Delay (s)", "Average time to reach the sink", "Seconds", "cmp_delay", False)
-
-    # Energy per node (first seed of each agent)
-    if by_seed1:
-        fig = go.Figure()
-        for a, full in by_seed1.items():
-            en = full.get("energy", {})
-            nodes = sorted(en, key=lambda x: int(x))
-            fig.add_bar(name=AGENTS[a]["short"], x=[str(n) for n in nodes], y=[en[n]["consumed"] for n in nodes],
-                        marker_color=AGENTS[a]["color"])
-        fig.update_layout(barmode="group", title="Energy used by each sensor (J)", height=340,
-                          xaxis=dict(title="Sensor"), yaxis=dict(title="Joules"), **PLOT_LAYOUT)
-        st.plotly_chart(fig, use_container_width=True, theme=None, key="cmp_node_energy")
+    # One chart: packets delivered. Lost packets, energy and delay are in the table below it.
+    st.markdown("### Packets delivered")
+    _bar(df, "PDR (%)", "Packets delivered (%)", "PDR (%)", "cmp_pdr", True)
 
     st.markdown("### Numbers")
     show = df[["Agent", "Runs", "PDR (%)", "Lost packets", "Energy (J)", "Energy per packet (J)", "Delay (s)", "Duplicate copies"]].copy()
@@ -337,4 +271,3 @@ def _render_results(runs: List[Dict[str, Any]]) -> None:
                 f"{AGENTS[a]['short']}</b>: {AGENTS[a]['how']}</div>" for a in order),
         unsafe_allow_html=True,
     )
-    st.caption("All runs are saved in History (type: Comparison run) where each one can be replayed.")

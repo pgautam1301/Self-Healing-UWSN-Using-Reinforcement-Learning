@@ -531,15 +531,15 @@ def render_sim_player_html(
 
             <div class="hud-group">
                 <div class="hud-item">
-                    <span class="hud-label">Source TX</span>
+                    <span class="hud-label">Packets sent</span>
                     <span class="hud-val" id="txCount">0</span>
                 </div>
                 <div class="hud-item">
-                    <span class="hud-label">Sink RX</span>
+                    <span class="hud-label">Packets received</span>
                     <span class="hud-val" id="rxCount">0</span>
                 </div>
                 <div class="hud-item">
-                    <span class="hud-label">PDR</span>
+                    <span class="hud-label">Delivered %</span>
                     <span class="hud-val" id="pdrReadout">100%</span>
                 </div>
                 <button class="ctrl-btn" id="btnToggleDrawer" style="padding:4px 8px; font-size:10px;">
@@ -618,6 +618,24 @@ def render_sim_player_html(
 
     // DOM Elements
     const simSvg = document.getElementById("simSvg");
+    // Fit the whole network into the drawing area: the view box is the nodes' bounding box (+ room for labels),
+    // never smaller than a normal canvas, so small networks are not blown up and big ones are not cut off.
+    (function fitNetworkToView() {{
+        const ns = (graph && graph.nodes) || [];
+        if (!ns.length) return;
+        const pad = 45;
+        let minX = Math.min(...ns.map(n => n.x)) - pad, maxX = Math.max(...ns.map(n => n.x)) + pad;
+        let minY = Math.min(...ns.map(n => n.y)) - pad, maxY = Math.max(...ns.map(n => n.y)) + pad + 15;
+        const minW = 760, minH = 380;
+        if (maxX - minX < minW) {{ const c = (minX + maxX) / 2; minX = c - minW / 2; maxX = c + minW / 2; }}
+        if (maxY - minY < minH) {{ const c = (minY + maxY) / 2; minY = c - minH / 2; maxY = c + minH / 2; }}
+        // the HUD bar (sim time, packets) floats over the top of the drawing: keep that strip free of nodes
+        const svgPx = Math.max(200, simSvg.getBoundingClientRect().height || 430);
+        const hudPx = 70;
+        minY -= (maxY - minY) * hudPx / Math.max(1, svgPx - hudPx);
+        simSvg.setAttribute("viewBox", `${{minX}} ${{minY}} ${{maxX - minX}} ${{maxY - minY}}`);
+        simSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    }})();
     const linksLayer = document.getElementById("simLinksLayer");
     const nodesLayer = document.getElementById("simNodesLayer");
     const packetsLayer = document.getElementById("simPacketsLayer");
@@ -689,14 +707,14 @@ def render_sim_player_html(
             let badgeClass = "eb-tx";
             let shortType = ev.event_type;
             if (ev.event_type === "SINK_RX") {{ badgeClass = "eb-rx"; shortType = "DELIVERY"; }}
-            else if (ev.event_type === "SOURCE_TX") {{ badgeClass = "eb-tx"; shortType = "SRC TX"; }}
+            else if (ev.event_type === "SOURCE_TX") {{ badgeClass = "eb-tx"; shortType = "SENT"; }}
             else if (ev.event_type === "FAULT_INJECT") {{ badgeClass = "eb-fail"; shortType = "FAULT"; }}
             else if (ev.event_type === "FAULT_DETECT") {{ badgeClass = "eb-fail"; shortType = "DETECT"; }}
             else if (ev.event_type === "SELF_HEAL_REROUTE") {{ badgeClass = "eb-detour"; shortType = "DETOUR"; }}
             else if (ev.event_type === "ACK_TIMEOUT") {{ badgeClass = "eb-fail"; shortType = "TIMEOUT"; }}
             else if (ev.event_type === "ACK_RECV") {{ badgeClass = "eb-ack"; shortType = "ACK"; }}
             else if (ev.event_type === "CANDIDATE_SELECT") {{ badgeClass = "eb-ack"; shortType = "DECISION"; }}
-            else if (ev.event_type === "RL_UPDATE") {{ badgeClass = "eb-detour"; shortType = "RL UPD"; }}
+            else if (ev.event_type === "RL_UPDATE") {{ badgeClass = "eb-detour"; shortType = "LEARN"; }}
 
             div.innerHTML = `
                 <div>
@@ -743,7 +761,8 @@ def render_sim_player_html(
             const isRerouteLink = activeReroutes.some(r =>
                 (r.node_id === link.source_id && r.next_hop === link.target_id) ||
                 (r.node_id === link.target_id && r.next_hop === link.source_id)
-            ) || (routing && routing.recovery_path && routing.recovery_path.length >= 2 && isLinkInPath(link, routing.recovery_path));
+            ) || (activeFaultNodes.size > 0 && routing && routing.recovery_path && routing.recovery_path.length >= 2
+                  && isLinkInPath(link, routing.recovery_path));  // detour only after the failure has happened
 
             if (isBroken) {{
                 cls += " broken-link";

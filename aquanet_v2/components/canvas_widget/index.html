@@ -136,6 +136,16 @@
         stroke-width: 2.5;
         stroke-dasharray: 4 4;
     }
+    /* Drawn link whose nodes are farther apart than their acoustic range: never used by NS-3 */
+    .link-line.too-far {
+        stroke: #D96C63;
+        stroke-width: 1.5;
+        stroke-dasharray: 2 6;
+        opacity: 0.7;
+    }
+    .link-dist-label.too-far-label {
+        fill: #D96C63;
+    }
     .connect-preview-line {
         stroke: #E5A875;
         stroke-width: 2.5;
@@ -277,9 +287,9 @@
         <button class="tool-btn" id="btnAddSensor" title="Add Intermediate Acoustic Sensor Node">+ Sensor</button>
         <button class="tool-btn" id="btnAddSource" title="Add Seafloor Application Source">+ Source</button>
         <button class="tool-btn" id="btnAddSink" title="Add Surface Gateway Sink Buoy">+ Sink</button>
-        <button class="tool-btn" id="btnConnect" title="Connect mode: Click node A then node B">Connect</button>
+        <button class="tool-btn" id="btnConnect" style="display:none" title="Links follow acoustic range automatically">Connect</button>
         <button class="tool-btn" id="btnRange" title="Toggle 250m Acoustic Reachability Circles">Range</button>
-        <button class="tool-btn danger" id="btnDelete" title="Delete Selected Node or Link">Delete</button>
+        <button class="tool-btn danger" id="btnDelete" title="Delete the selected node">Delete</button>
         <button class="tool-btn" id="btnReset" title="Reset to template">Reset</button>
     </div>
 
@@ -314,7 +324,7 @@
         <g id="nodesLayer"></g>
     </svg>
 
-    <div id="toast">Ready - Click node to select, drag to position, or click Connect to link nodes.</div>
+    <div id="toast">Ready - Click a node to select it, drag to move it. Links appear automatically between sensors in range.</div>
 </div>
 
 <script>
@@ -447,7 +457,7 @@ function render() {
         hint.setAttribute("x", width / 2);
         hint.setAttribute("y", height / 2);
         hint.setAttribute("class", "empty-hint");
-        hint.textContent = "Empty Canvas — Click '+ Sensor' to place nodes, then click 'Connect' and select two nodes.";
+        hint.textContent = "Empty Canvas — Click '+ Sensor' to place nodes; links appear automatically between sensors in range.";
         nodesLayer.appendChild(hint);
     }
 
@@ -464,6 +474,7 @@ function render() {
         line.setAttribute("y2", n2.y);
         line.setAttribute("class", "link-line" +
             (link.status === "Disabled" ? " failed-link" : "") +
+            (link.status === "Too far" ? " too-far" : "") +
             (selectedLinkId === link.id ? " active-route" : ""));
         line.setAttribute("data-id", link.id);
 
@@ -485,8 +496,9 @@ function render() {
         const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
         text.setAttribute("x", midX);
         text.setAttribute("y", midY);
-        text.setAttribute("class", "link-dist-label");
-        text.textContent = Math.round(link.distance || calculateDistance(n1, n2)) + "m";
+        const tooFar = link.status === "Too far";
+        text.setAttribute("class", "link-dist-label" + (tooFar ? " too-far-label" : ""));
+        text.textContent = Math.round(link.distance || calculateDistance(n1, n2)) + "m" + (tooFar ? " (too far)" : "");
         linksLayer.appendChild(text);
     });
 
@@ -738,7 +750,7 @@ document.getElementById("btnAddSensor").addEventListener("click", () => {
     graph.nodes.push(newNode);
     selectedNodeId = newId;
     selectedLinkId = null;
-    setToast(`Added Sensor ${newId}. Drag to position or click Connect to link sensors.`);
+    setToast(`Added Sensor ${newId}. Drag it near other sensors; links appear when they are in range.`);
     render();
     emitGraphSync("add_node", { node: newNode });
 });
@@ -811,14 +823,11 @@ btnRange.addEventListener("click", () => {
 });
 
 document.getElementById("btnDelete").addEventListener("click", () => {
-    // A clicked link is deleted first (a node stays highlighted while a link is selected)
+    // Links cannot be deleted: underwater sound reaches every sensor in range.
     if (selectedLinkId !== null) {
-        const delLid = selectedLinkId;
-        graph.links = graph.links.filter(l => l.id !== delLid);
         selectedLinkId = null;
-        setToast(`Deleted Link ${delLid}.`);
+        setToast("Links follow acoustic range and can't be deleted. Move a sensor or lower its range instead.");
         render();
-        emitGraphSync("delete_link", { link_id: delLid });
     } else if (selectedNodeId !== null) {
         const delId = selectedNodeId;
         graph.nodes = graph.nodes.filter(n => n.id !== delId);
@@ -829,7 +838,7 @@ document.getElementById("btnDelete").addEventListener("click", () => {
         render();
         emitGraphSync("delete_node", { node_id: delId });
     } else {
-        setToast("Select a node or link first to delete.");
+        setToast("Select a node first to delete.");
     }
 });
 
@@ -931,9 +940,6 @@ window.addEventListener("keydown", (e) => {
                 emitGraphSync("select_node", { selected_node_id: selectedNodeId });
             }
         }
-    } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        btnConnect.click();
     } else if ((e.key === "+" || e.key === "=") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         document.getElementById("btnAddSensor").click();

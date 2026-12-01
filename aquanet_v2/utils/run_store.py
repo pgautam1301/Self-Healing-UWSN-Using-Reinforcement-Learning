@@ -23,7 +23,7 @@ from models.uwsn_graph import NetworkGraph
 from utils.ns3_runner import run_ns3_simulation, is_simulation_running
 from utils.ns3_results_parser import parse_and_save_run_artifacts
 from utils.rl_learning import (
-    TRAINING_DIR, agent_path_for, read_agent_file, parse_learning_log_file, bump_agent_meta,
+    TRAINING_DIR, agent_path_for, read_agent_file, parse_learning_log_file, bump_agent_meta, network_signature,
 )
 
 _APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -79,7 +79,13 @@ def failure_summary(graph: NetworkGraph) -> str:
     fc = graph.failure_config
     if not fc.failed_nodes:
         return "No failure"
-    return ", ".join(f"Node {n}" for n in fc.failed_nodes) + f" fails at {fc.failure_time:.0f}s"
+    times = {n: (graph.nodes[n].failure_time if n in graph.nodes and graph.nodes[n].failure_time else fc.failure_time)
+             for n in fc.failed_nodes}
+    if len(set(times.values())) > 1:      # sensors failing one after another
+        order = sorted(fc.failed_nodes, key=lambda n: times[n])
+        return ", ".join(f"Node {n} at {times[n]:.0f}s" for n in order)
+    verb = "fails" if len(fc.failed_nodes) == 1 else "fail"
+    return ", ".join(f"Node {n}" for n in fc.failed_nodes) + f" {verb} at {fc.failure_time:.0f}s"
 
 
 def run_with_agent(
@@ -101,6 +107,11 @@ def run_with_agent(
     """Run NS-3 once. Returns the stored run record (or {'success': False, 'message': ...})."""
     if is_simulation_running():
         return {"success": False, "message": "Another simulation is still running."}
+
+    # Rebuild the network with the current NetworkGraph class. When Streamlit reloads code while the
+    # app is open, the graph kept in the session is an object of the OLD class, and the runner's
+    # type check would reject it ("Invalid topology argument type").
+    graph = NetworkGraph.from_dict(graph.to_dict())
 
     agent_file = agent_path_for(graph.name)
     is_rl = (routing == "vbf" and self_healing)
@@ -153,9 +164,10 @@ def run_with_agent(
     after_q = read_agent_file(after_file) if os.path.isfile(after_file) else learning.get("final", {})
 
     # Learning run: the network's agent now remembers this experience
-    if learn and update_agent and os.path.isfile(after_file):
+    updated_agent = bool(learn and update_agent and os.path.isfile(after_file))
+    if updated_agent:
         shutil.copy(after_file, agent_file)
-        bump_agent_meta(graph.name, 1, _now())
+        bump_agent_meta(graph.name, 1, _now(), signature=network_signature(graph))
 
     items = _load_index()
     serial = max([r.get("serial", 0) for r in items] + [0]) + 1
@@ -177,6 +189,7 @@ def run_with_agent(
         "packet_interval": packet_interval,
         "seed": seed,
         "learn": learn,
+        "updated_agent": updated_agent,
         "started_trained": start_from_agent,
         "training_session": training_session,
         "episode": episode,
@@ -211,11 +224,36 @@ def run_with_agent(
     items.append({k: record[k] for k in (
         "run_id", "serial", "kind", "time", "topology_name", "failure_text", "learn", "started_trained",
         "training_session", "episode", "run_dir", "pdr", "tx", "rx", "recovery_time", "total_energy", "ack_timeouts",
-        "routing", "agent_label", "comparison_id", "duplicates", "avg_delay", "seed",
+        "routing", "agent_label", "comparison_id", "duplicates", "avg_delay", "seed", "updated_agent",
     )})
     _save_index(items)
     record["events"] = (parsed or {}).get("events", [])
     return record
+
+
+def agent_versions(topology_name: str) -> List[Dict[str, Any]]:
+    """
+    Every run that changed the trained agent of this network (Simulation or Training), oldest first.
+    Version k = the agent as it was right after the k-th such run. Older runs saved before the
+    'updated_agent' field existed are inferred: training episodes always update the agent; a learning
+    simulation updates it when it started from the trained agent, or when no agent existed yet.
+    """
+    runs = sorted([r for r in _load_index() if r.get("topology_name") == topology_name],
+                  key=lambda r: r.get("serial", 0))
+    versions, agent_exists = [], False
+    for r in runs:
+        if "updated_agent" in r:
+            upd = bool(r["updated_agent"])
+        elif r.get("kind") == "training":
+            upd = True
+        elif r.get("kind") == "simulation" and r.get("learn"):
+            upd = bool(r.get("started_trained")) or not agent_exists
+        else:
+            upd = False
+        if upd:
+            agent_exists = True
+            versions.append(r)
+    return versions
 
 
 def load_events(record: Dict[str, Any]) -> List[Dict[str, Any]]:
